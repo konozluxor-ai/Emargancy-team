@@ -1,0 +1,133 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --color-primary: rgb(239, 68, 68);    /* emergency red */
+  --color-secondary: rgb(250, 204, 21); /* signal amber */
+}
+
+:root {
+  --color-bg: 11 12 15;          /* near-black charcoal */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+html, body {
+  overscroll-behavior: none;
+}
+
+body {
+  font-family: 'Inter', 'IBM Plex Sans Arabic', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  background-color: rgb(var(--color-bg));
+  color: #f4f4f5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: 'Cairo', 'Noto Sans KR', system-ui, sans-serif;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+}
+
+.app-surface {
+  background-image:
+    radial-gradient(circle at 12% -5%, rgba(239, 68, 68, 0.22), transparent 45%),
+    radial-gradient(circle at 88% 4%, rgba(250, 204, 21, 0.09), transparent 42%);
+}
+
+@keyframes pulse-ring {
+  0%   { transform: scale(0.94); opacity: 0.65; }
+  70%  { transform: scale(1.32); opacity: 0; }
+  100% { transform: scale(1.32); opacity: 0; }
+}
+.ring-pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 2px solid rgba(239, 68, 68, 0.65);
+  animation: pulse-ring 2.2s ease-out infinite;
+}
+
+@keyframes siren-flash {
+  0%, 100% { background-color: rgba(220, 38, 38, 0.96); }
+  50%      { background-color: rgba(96, 8, 8, 0.97); }
+}
+.siren-flash { animation: siren-flash 0.85s ease-in-out infinite; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+.rise { animation: rise 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes blink-dot {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.25; }
+}
+.blink-dot { animation: blink-dot 1.4s ease-in-out infinite; }
+
+/* ---- Descent from space (map page) ---- */
+.space-sky {
+  background-color: #03060e;
+  background-image:
+    radial-gradient(1.7px 1.7px at 12% 18%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.3px 1.3px at 28% 8%, #cfe4ff 40%, transparent 60%),
+    radial-gradient(1.5px 1.5px at 41% 26%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.2px 1.2px at 63% 14%, #ffd9a8 40%, transparent 60%),
+    radial-gradient(1.8px 1.8px at 76% 33%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.3px 1.3px at 88% 11%, #bcd8ff 40%, transparent 60%),
+    radial-gradient(1.4px 1.4px at 8% 52%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.2px 1.2px at 34% 62%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.6px 1.6px at 55% 48%, #d7e9ff 40%, transparent 60%),
+    radial-gradient(1.3px 1.3px at 71% 68%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.5px 1.5px at 92% 57%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.2px 1.2px at 18% 84%, #cfe4ff 40%, transparent 60%),
+    radial-gradient(1.7px 1.7px at 46% 90%, #ffffff 40%, transparent 60%),
+    radial-gradient(1.3px 1.3px at 79% 88%, #ffffff 40%, transparent 60%),
+    radial-gradient(circle at 50% 50%, rgba(46, 92, 168, 0.22), transparent 62%),
+    linear-gradient(180deg, #02030a 0%, #050a18 55%, #02040c 100%);
+}
+
+.earth-globe {
+  background:
+    radial-gradient(circle at 66% 70%, rgba(255, 210, 150, 0.22), transparent 42%),
+    radial-gradient(circle at 30% 26%, #8fdcff 0%, #3a8ddb 32%, #1a4f8a 60%, #08203c 84%, #03080f 100%);
+  box-shadow:
+    inset -22px -26px 60px rgba(0, 0, 0, 0.78),
+    inset 18px 14px 46px rgba(150, 215, 255, 0.28),
+    0 0 90px 26px rgba(70, 150, 240, 0.24);
+  overflow: hidden;
+}
+.earth-globe::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background:
+    radial-gradient(ellipse 18% 12% at 34% 40%, rgba(74, 160, 96, 0.75), transparent 70%),
+    radial-gradient(ellipse 13% 16% at 52% 62%, rgba(94, 150, 84, 0.6), transparent 70%),
+    radial-gradient(ellipse 22% 9% at 44% 24%, rgba(220, 240, 255, 0.4), transparent 70%),
+    radial-gradient(ellipse 16% 11% at 62% 44%, rgba(80, 155, 96, 0.5), transparent 70%);
+  opacity: 0.85;
+}
+
+/* ── اللاسلكي: نبض الإشارة وشبكة القنوات ── */
+.radio-grid-bg {
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(16, 185, 129, 0.16) 1px, transparent 0);
+  background-size: 18px 18px;
+}
+.radio-bars span {
+  transform-origin: bottom;
+  animation: radioBar 1.1s ease-in-out infinite;
+}
+@keyframes radioBar {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.45; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+::-webkit-scrollbar { display: none; }
+html { scrollbar-width: none; }

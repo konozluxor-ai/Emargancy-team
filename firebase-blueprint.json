@@ -1,0 +1,505 @@
+{
+  "entities": {
+    "GroupConfig": {
+      "title": "GroupConfig",
+      "description": "Master configuration and ownership record for the closed emergency response team.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "closed": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerEmail", "closed", "name", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Authoritative team membership and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 300000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "role", "createdAt", "updatedAt"]
+    },
+    "ConfigSecret": {
+      "title": "ConfigSecret",
+      "description": "Manager-only team join secret stored in isolated collection.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "code": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "code", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "JoinCodeHash": {
+      "title": "JoinCodeHash",
+      "description": "SHA-256 hash capability record allowing applicants to verify join codes without reading plaintext secrets.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Pending membership application submitted after verifying the team join code.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 200 },
+        "birthdate": { "type": "string", "maxLength": 32 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "at": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "name", "status", "at", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Team-visible operational profile (no PII such as phone, email, or home address).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["available", "busy", "off"] },
+        "memberNo": { "type": "string", "maxLength": 10 },
+        "photo": { "type": "string", "maxLength": 300000 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "removed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "name", "status", "removed", "createdAt", "updatedAt"]
+    },
+    "MemberContact": {
+      "title": "MemberContact",
+      "description": "Isolated PII contact details accessible only to the member themselves or team managers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "birthdate": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "createdAt", "updatedAt"]
+    },
+    "Alert": {
+      "title": "Alert",
+      "description": "Emergency SOS call-out, area call, chat-triggered alert, or photo-documented alert.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "kind": { "type": "string", "enum": ["sos"] },
+        "type": { "type": "string", "enum": ["medical", "fire", "rescue", "security", "other"] },
+        "text": { "type": "string", "maxLength": 1000 },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "maxLength": 100 },
+        "via": { "type": "string", "maxLength": 32 },
+        "fromManager": { "type": "boolean" },
+        "scope": { "type": "string", "maxLength": 32 },
+        "areaId": { "type": "string", "maxLength": 128 },
+        "areaName": { "type": "string", "maxLength": 120 },
+        "audienceIds": { "type": "array" },
+        "wave": { "type": "number" },
+        "wave2At": { "type": "string", "maxLength": 64 },
+        "wave2SentAt": { "type": "string", "maxLength": 64 },
+        "wave2JobId": { "type": "string", "maxLength": 128 },
+        "wave2Scheduled": { "type": "boolean" },
+        "documented": { "type": "boolean" },
+        "photos": { "type": "array" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "kind", "type", "text", "byId", "byName", "status", "createdAt", "updatedAt"]
+    },
+    "AlertResponse": {
+      "title": "AlertResponse",
+      "description": "Team member acknowledgment state for an emergency alert.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "alertId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "enum": ["going", "arrived", "busy", "cannot"] },
+        "at": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "alertId", "userId", "name", "state", "at", "updatedAt"]
+    },
+    "Area": {
+      "title": "Area",
+      "description": "Geographic response zone with center coordinates, radius, and manually assigned members.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "radiusM": { "type": "number" },
+        "memberIds": { "type": "array" },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "name", "lat", "lng", "radiusM", "memberIds", "byId", "createdAt", "updatedAt"]
+    },
+    "Disaster": {
+      "title": "Disaster",
+      "description": "Nearby hazard report with danger radius and severity.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+        "radiusM": { "type": "number" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "note": { "type": "string", "maxLength": 1000 },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["active", "cleared"] },
+        "clearedAt": { "type": "string", "format": "date-time" },
+        "clearedBy": { "type": "string", "maxLength": 128 },
+        "clearedByName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "type", "severity", "radiusM", "lat", "lng", "byId", "status", "createdAt", "updatedAt"]
+    },
+    "DirectCall": {
+      "title": "DirectCall",
+      "description": "One-to-one emergency ring notification between a manager and a team member.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "maxLength": 100 },
+        "toId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toName": { "type": "string", "maxLength": 100 },
+        "kind": { "type": "string", "enum": ["direct"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "declined", "missed", "ended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "answeredAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "byId", "toId", "kind", "status", "createdAt", "updatedAt"]
+    },
+    "Mission": {
+      "title": "Mission",
+      "description": "Assigned field mission tracked across planned, moving, done, or cancelled states.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "place": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "plannedAt": { "type": "string", "maxLength": 32 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "memberNo": { "type": "string", "maxLength": 10 },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["planned", "moving", "done", "cancelled"] },
+        "reminderDayId": { "type": "string", "maxLength": 128 },
+        "reminderHourId": { "type": "string", "maxLength": 128 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "doneAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "title", "byId", "status", "createdAt", "updatedAt"]
+    },
+    "MissionIdea": {
+      "title": "MissionIdea",
+      "description": "Private mission proposal submitted by a member to team managers.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 100 },
+        "memberNo": { "type": "string", "maxLength": 10 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "place": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "plannedAt": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "missionId": { "type": "string", "maxLength": 128 },
+        "at": { "type": "string", "format": "date-time" },
+        "decidedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "title", "status", "at", "updatedAt"]
+    },
+    "TeamMessage": {
+      "title": "TeamMessage",
+      "description": "Team-wide chat text or voice message.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "kind": { "type": "string", "enum": ["text", "voice"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "audioUrl": { "type": "string", "maxLength": 400000 },
+        "duration": { "type": "number" },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "maxLength": 100 },
+        "edited": { "type": "boolean" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "kind", "byId", "byName", "createdAt", "updatedAt"]
+    },
+    "WirelessPresence": {
+      "title": "WirelessPresence",
+      "description": "Active radio channel occupancy per team member.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "wave": { "type": "string", "enum": ["w1", "w2", "w3", "custom"] },
+        "channel": { "type": "number" },
+        "at": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "wave", "channel", "at", "updatedAt"]
+    },
+    "WirelessCustomMember": {
+      "title": "WirelessCustomMember",
+      "description": "Allowlist entry granting a member access to the private custom radio wave.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "addedById": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "at": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "addedById", "at", "updatedAt"]
+    },
+    "WirelessMessage": {
+      "title": "WirelessMessage",
+      "description": "Text or voice transmission on a radio wave and channel.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "wave": { "type": "string", "enum": ["w1", "w2", "w3", "custom"] },
+        "channel": { "type": "number" },
+        "kind": { "type": "string", "enum": ["text", "voice"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "audioUrl": { "type": "string", "maxLength": 400000 },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "byName": { "type": "string", "maxLength": 100 },
+        "at": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "wave", "channel", "byId", "byName", "at", "createdAt", "updatedAt"]
+    },
+    "DmChannel": {
+      "title": "DmChannel",
+      "description": "Direct messaging thread metadata between two team members.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "participantA": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantB": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "participantA", "participantB", "createdAt", "updatedAt"]
+    },
+    "DmMessage": {
+      "title": "DmMessage",
+      "description": "Private 1-to-1 text or voice message inside a DM channel.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["text", "audio"] },
+        "content": { "type": "string", "maxLength": 2000 },
+        "audioUrl": { "type": "string", "maxLength": 400000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "type", "createdAt"]
+    },
+    "TeamPresence": {
+      "title": "TeamPresence",
+      "description": "Heartbeat presence record showing which team members currently have the app open.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "lastSeenAt", "updatedAt"]
+    },
+    "TeamNotification": {
+      "title": "TeamNotification",
+      "description": "Real-time notification event dispatched to team members or an individual member.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 500 },
+        "url": { "type": "string", "maxLength": 200 },
+        "sound": { "type": "string", "maxLength": 32 },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "targetId", "title", "byId", "createdAt"]
+    },
+    "ScheduledReminder": {
+      "title": "ScheduledReminder",
+      "description": "Scheduled notification reminder for missions and area call second waves.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "enum": ["key:main"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 500 },
+        "url": { "type": "string", "maxLength": 200 },
+        "sound": { "type": "string", "maxLength": 32 },
+        "fireAtMs": { "type": "number" },
+        "byId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cancelled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "targetId", "title", "fireAtMs", "byId", "cancelled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/groupConfig/{configId}": {
+      "schema": { "$ref": "#/entities/GroupConfig" },
+      "description": "Master team configuration document (main)."
+    },
+    "/groupMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Authoritative team membership and roles keyed by user UID."
+    },
+    "/configSecrets/{secretId}": {
+      "schema": { "$ref": "#/entities/ConfigSecret" },
+      "description": "Manager-only team join secret code."
+    },
+    "/joinCodeHashes/{hashId}": {
+      "schema": { "$ref": "#/entities/JoinCodeHash" },
+      "description": "SHA-256 join code capability docs for zero-leak applicant verification."
+    },
+    "/joinRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Pending team join applications keyed by applicant UID."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Team-visible operational member profiles and live coordinates."
+    },
+    "/memberContacts/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberContact" },
+      "description": "Isolated PII contact records (phone, whatsapp, email, address, birthdate)."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/Alert" },
+      "description": "Emergency SOS alerts, area calls, and photo-documented alerts."
+    },
+    "/responses/{responseId}": {
+      "schema": { "$ref": "#/entities/AlertResponse" },
+      "description": "Member responses to emergency alerts."
+    },
+    "/areas/{areaId}": {
+      "schema": { "$ref": "#/entities/Area" },
+      "description": "Geographic team response areas."
+    },
+    "/disasters/{disasterId}": {
+      "schema": { "$ref": "#/entities/Disaster" },
+      "description": "Nearby disaster hazard reports."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/DirectCall" },
+      "description": "One-to-one direct call ring notifications."
+    },
+    "/missions/{missionId}": {
+      "schema": { "$ref": "#/entities/Mission" },
+      "description": "Assigned team field missions."
+    },
+    "/missionIdeas/{ideaId}": {
+      "schema": { "$ref": "#/entities/MissionIdea" },
+      "description": "Private mission ideas sent from members to managers."
+    },
+    "/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/TeamMessage" },
+      "description": "Team group chat text and voice messages."
+    },
+    "/wireless/{memberId}": {
+      "schema": { "$ref": "#/entities/WirelessPresence" },
+      "description": "Radio channel occupancy per member."
+    },
+    "/wirelessCustom/{memberId}": {
+      "schema": { "$ref": "#/entities/WirelessCustomMember" },
+      "description": "Custom private radio wave membership list."
+    },
+    "/wirelessMessages/{msgId}": {
+      "schema": { "$ref": "#/entities/WirelessMessage" },
+      "description": "Messages transmitted on team radio channels."
+    },
+    "/dmChannels/{channelId}": {
+      "schema": { "$ref": "#/entities/DmChannel" },
+      "description": "Direct 1-to-1 messaging threads between two members."
+    },
+    "/dmChannels/{channelId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/DmMessage" },
+      "description": "Private 1-to-1 messages inside a DM channel."
+    },
+    "/presence/{memberId}": {
+      "schema": { "$ref": "#/entities/TeamPresence" },
+      "description": "Active online presence heartbeats."
+    },
+    "/notifications/{noteId}": {
+      "schema": { "$ref": "#/entities/TeamNotification" },
+      "description": "Real-time notification events for team members."
+    },
+    "/scheduledReminders/{remId}": {
+      "schema": { "$ref": "#/entities/ScheduledReminder" },
+      "description": "Scheduled reminders for missions and second-wave alerts."
+    }
+  }
+}

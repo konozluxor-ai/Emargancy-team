@@ -10,7 +10,8 @@ import {
 } from 'firebase/firestore'
 import { firebaseAuth, firestore, handleFirestoreError, OperationType } from './firebase'
 import { GROUP_KEY, makeId, normalizeDoc, safeId } from './db'
-import { SIREN_URL, silentModeEnabled } from '../teamStore'
+import { sirenUrl, silentModeEnabled } from '../teamStore'
+import { playOneShotSound } from './sirenAudio'
 
 let deferredPrompt = null
 let pwaInstalled = false
@@ -34,44 +35,45 @@ if (typeof window !== 'undefined') {
   })
 }
 
-function showLocalNotification({ title, body, url, sound }) {
-  if (typeof window === 'undefined') return
-  const silent = silentModeEnabled()
-  if (silent && navigator.vibrate) {
-    try {
-      navigator.vibrate([450, 180, 450])
-    } catch {
-      /* ignore */
-    }
+async function showSystemNotification(note, silent) {
+  if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+    return
   }
-  if (!('Notification' in window) || Notification.permission !== 'granted') return
+  const title = note.title || 'فريق الطوارئ'
+  const opts = {
+    body: note.body || '',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: note.url || note.id || 'et-note',
+    renotify: true,
+    silent,
+    requireInteraction: !silent && (note.sound === 'siren' || note.sound === 'alarm'),
+    data: { url: note.url || '#/alerts' },
+  }
+
   try {
-    const n = new Notification(title || 'فريق الطوارئ', {
-      body: body || '',
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
-      tag: url || 'et-note',
-      renotify: true,
-      silent,
-    })
+    if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistration === 'function') {
+      const reg = await navigator.serviceWorker.getRegistration()
+      if (reg && reg.active && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, opts)
+        return
+      }
+    }
+  } catch {
+    /* fallback to window Notification */
+  }
+
+  try {
+    const n = new Notification(title, opts)
     n.onclick = () => {
       try {
         window.focus()
-        if (url && typeof url === 'string' && url.startsWith('#/')) {
-          window.location.hash = url
+        if (note.url && typeof note.url === 'string' && note.url.startsWith('#/')) {
+          window.location.hash = note.url
         }
         n.close()
       } catch {
         /* ignore */
-      }
-    }
-    if (!silent && (sound === 'siren' || sound === 'alarm')) {
-      try {
-        const a = new Audio(SIREN_URL)
-        a.volume = 0.6
-        a.play().catch(() => {})
-      } catch {
-        /* ignore autoplay */
       }
     }
   } catch {
@@ -79,15 +81,55 @@ function showLocalNotification({ title, body, url, sound }) {
   }
 }
 
+function showLocalNotification(note = {}) {
+  if (typeof window === 'undefined') return
+  const silent = silentModeEnabled()
+  const urgent = note.sound === 'siren' || note.sound === 'alarm'
+
+  if (navigator.vibrate && (silent || urgent)) {
+    try {
+      navigator.vibrate(urgent ? [500, 180, 500, 180, 700] : [450, 180, 450])
+    } catch {
+      /* ignore */
+    }
+  }
+
+  showSystemNotification(note, silent)
+
+  if (!silent && urgent) {
+    playOneShotSound(sirenUrl(), 0.65, 'siren')
+  }
+}
+
 let unsubPush = null
+let activeUid = null
 let reminderTimer = null
 const seenNotes = new Set()
 const firedReminders = new Set()
 
+function stopListeners() {
+  if (unsubPush) {
+    try {
+      unsubPush()
+    } catch {
+      /* ignore */
+    }
+    unsubPush = null
+  }
+  activeUid = null
+  seenNotes.clear()
+  firedReminders.clear()
+}
+
 function startListeners() {
-  if (unsubPush || !firebaseAuth.currentUser) return
-  const uid = firebaseAuth.currentUser.uid
-  const startedAt = Date.now() - 10 * 1000
+  const uid = firebaseAuth.currentUser?.uid || null
+  if (!uid) return
+  if (unsubPush && activeUid === uid) return
+  if (unsubPush && activeUid !== uid) {
+    stopListeners()
+  }
+  activeUid = uid
+  const bootWindowStart = Date.now() - 2 * 60 * 1000
 
   const qAll = query(
     collection(firestore, 'notifications'),
@@ -100,21 +142,32 @@ function startListeners() {
     where('targetId', '==', uid),
   )
 
-  const handleSnap = (snap) => {
-    snap.docChanges().forEach((ch) => {
-      if (ch.type !== 'added' || seenNotes.has(ch.doc.id)) return
-      seenNotes.add(ch.doc.id)
-      const note = normalizeDoc(ch.doc)
-      if (!note || note.byId === uid) return
-      const ts = note.createdAt ? new Date(note.createdAt).getTime() : 0
-      if (ts && ts >= startedAt) {
-        showLocalNotification(note)
-      }
-    })
+  const makeSnapHandler = () => {
+    let initialHandled = false
+    return (snap) => {
+      const isInitial = !initialHandled
+      initialHandled = true
+      snap.docChanges().forEach((ch) => {
+        if (ch.type !== 'added' || seenNotes.has(ch.doc.id)) return
+        seenNotes.add(ch.doc.id)
+        const note = normalizeDoc(ch.doc)
+        if (!note || note.byId === uid) return
+        const ts = note.createdAt ? new Date(note.createdAt).getTime() : 0
+        if (isInitial) {
+          if (ts && ts >= bootWindowStart) {
+            showLocalNotification(note)
+          }
+          return
+        }
+        if (!ts || Number.isNaN(ts) || Date.now() - ts < 5 * 60 * 1000) {
+          showLocalNotification(note)
+        }
+      })
+    }
   }
 
-  const u1 = onSnapshot(qAll, handleSnap, () => {})
-  const u2 = onSnapshot(qMe, handleSnap, () => {})
+  const u1 = onSnapshot(qAll, makeSnapHandler(), () => {})
+  const u2 = onSnapshot(qMe, makeSnapHandler(), () => {})
 
   let reminders = []
   const qRemAll = query(
@@ -167,7 +220,6 @@ function startListeners() {
     u4()
     if (reminderTimer) clearInterval(reminderTimer)
     reminderTimer = null
-    unsubPush = null
   }
 }
 
@@ -268,6 +320,10 @@ export const push = {
   async subscribe() {
     startListeners()
     return this.getPermission() === 'granted'
+  },
+
+  unsubscribe() {
+    stopListeners()
   },
 
   diagnose() {

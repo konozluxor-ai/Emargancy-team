@@ -19,14 +19,17 @@ import {
   RefreshCw,
   LogOut,
   Vibrate,
+  KeyRound,
 } from 'lucide-react'
 import { auth } from '../lib/auth'
 import { push } from '../lib/push'
 import { storage } from '../lib/storage'
+import { share } from '../lib/share'
 import { t, LANGS } from '../i18n'
 import { useSilentMode } from '../hooks/useSilentMode'
 import ProfileFields from '../components/ProfileFields'
 import InstallGuide from '../components/InstallGuide'
+import JoinCodeCard from '../components/JoinCodeCard'
 import Flag from '../components/Flags'
 import {
   SIREN_OPTIONS,
@@ -76,7 +79,7 @@ function Toggle({ on, onClick, disabled }) {
   )
 }
 
-export default function SettingsPage({ user, member, isManager, lang, onPick, keepAwake, onShowWelcome }) {
+export default function SettingsPage({ user, member, isManager, isOwner, lang, onPick, keepAwake, onShowWelcome }) {
   const [form, setForm] = useState(null)
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState(member?.status || 'available')
@@ -333,11 +336,11 @@ export default function SettingsPage({ user, member, isManager, lang, onPick, ke
 
   const copyLink = async () => {
     const url = appUrl()
-    try {
-      await navigator.clipboard.writeText(url)
+    const ok = await share.copy(url)
+    if (ok) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
-    } catch {
+    } else {
       flash(url)
     }
   }
@@ -354,7 +357,7 @@ export default function SettingsPage({ user, member, isManager, lang, onPick, ke
           <div className="min-w-0">
             <h1 className="font-display text-xl text-white">{t('الإعدادات')}</h1>
             <p className="text-[11px] text-zinc-500">
-              {isManager ? t('مسؤول الفريق') : t('عضو')} · {t('فريق الطوارئ')}
+              {isOwner ? t('مسؤول الفريق') : isManager ? t('مساعد المسؤول') : t('عضو')} · {t('فريق الطوارئ')}
             </p>
           </div>
         </div>
@@ -387,7 +390,7 @@ export default function SettingsPage({ user, member, isManager, lang, onPick, ke
                     : 'border-white/15 bg-white/[0.06] text-zinc-300'
                 }`}
               >
-                {isManager ? t('مسؤول الفريق') : t('عضو')}
+                {isOwner ? t('مسؤول الفريق') : isManager ? t('مساعد المسؤول') : t('عضو')}
               </span>
             </div>
             <div className="mt-3 flex items-center gap-2">
@@ -433,6 +436,17 @@ export default function SettingsPage({ user, member, isManager, lang, onPick, ke
               {t('إدارة الحساب')}
             </button>
           </div>
+
+          {isManager && (
+            <Section
+              Icon={KeyRound}
+              title={t('كود الانضمام والدعوة')}
+              subtitle={t('اضبط الكود وانسخ رسالة الدعوة لإرسالها للأعضاء.')}
+              accent="text-secondary"
+            >
+              <JoinCodeCard isManager={isManager} isOwner={isOwner} compact />
+            </Section>
+          )}
 
           <Section Icon={UserRound} title={t('بياناتي')} subtitle={t('بياناتك بتظهر للمسؤول والمساعد بس، وانت اللي تعدّلها من هنا.')}>
             {form ? (

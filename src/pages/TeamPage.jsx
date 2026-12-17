@@ -4,8 +4,6 @@ import {
   User,
   BellRing,
   BellOff,
-  KeyRound,
-  Copy,
   Check,
   ShieldCheck,
   UserCog,
@@ -24,6 +22,7 @@ import {
   AlertTriangle,
   RefreshCw,
   Trash2,
+  ArrowLeftRight,
 } from 'lucide-react'
 import { auth } from '../lib/auth'
 import { push } from '../lib/push'
@@ -35,7 +34,6 @@ import {
   STATUSES,
   statusOf,
   saveMembershipFields,
-  appUrl,
   timeAgo,
   hasLiveLocation,
   clearJoinRequest,
@@ -46,6 +44,7 @@ import {
   assignMemberNumbers,
 } from '../teamStore'
 import ProfileFields from '../components/ProfileFields'
+import JoinCodeCard from '../components/JoinCodeCard'
 import { share } from '../lib/share'
 
 export default function TeamPage({
@@ -73,16 +72,17 @@ export default function TeamPage({
     address: mine?.address || '',
   })
   const [status, setStatus] = useState(mine?.status || 'available')
-  const [code, setCode] = useState('')
-  const [savedCode, setSavedCode] = useState(null)
   const [roster, setRoster] = useState([])
   const [diag, setDiag] = useState(null)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState('')
-  const [copied, setCopied] = useState('')
   const [accountOpen, setAccountOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState(null)
+  const [handoverOpen, setHandoverOpen] = useState(false)
+  const [replacementOwnerId, setReplacementOwnerId] = useState('')
+  const [replacementAssistantId, setReplacementAssistantId] = useState('')
+  const [stepDownMode, setStepDownMode] = useState('member')
 
   useEffect(() => {
     if (!mine) return
@@ -113,13 +113,6 @@ export default function TeamPage({
   useEffect(() => {
     loadRoster()
   }, [loadRoster])
-
-  useEffect(() => {
-    if (!isManager) return
-    db.readSecret('config', 'team', 'code')
-      .then((v) => setSavedCode(v || null))
-      .catch(() => setSavedCode(null))
-  }, [isManager])
 
   async function saveProfile() {
     setBusy('profile')
@@ -172,30 +165,6 @@ export default function TeamPage({
       }
     } catch {
       setErr('تعذر تفعيل التنبيهات')
-    } finally {
-      setBusy('')
-    }
-  }
-
-  async function saveCode() {
-    const v = code.trim()
-    if (v.length < 4) {
-      setErr('الكود لازم 4 حروف أو أرقام على الأقل')
-      return
-    }
-    setBusy('code')
-    setErr('')
-    try {
-      await db.upsertShared('config', { name: 'فريق الطوارئ' }, 'team', {
-        groupId: GROUP,
-        visibleTo: 'group',
-      })
-      await db.setSecret('config', 'team', 'code', v, { ownerCanRead: true })
-      setSavedCode(v)
-      setCode('')
-      setMsg('تم حفظ كود الانضمام')
-    } catch {
-      setErr('تعذر حفظ الكود — تأكد إنك مدير الفريق')
     } finally {
       setBusy('')
     }
@@ -262,6 +231,7 @@ export default function TeamPage({
             phone: r.phone || '',
             whatsapp: r.whatsapp || r.phone || '',
             address: r.address || '',
+            removed: false,
             updatedAt: new Date().toISOString(),
           },
           uid,
@@ -348,16 +318,6 @@ export default function TeamPage({
     }
   }
 
-  function copy(value, tag) {
-    try {
-      navigator.clipboard.writeText(value)
-      setCopied(tag)
-      setTimeout(() => setCopied(''), 2000)
-    } catch {
-      setErr('تعذر النسخ')
-    }
-  }
-
   const roleFor = (id) => {
     const r = roster.find((x) => (x.userId || x.id) === id)
     return r?.role || null
@@ -372,8 +332,56 @@ export default function TeamPage({
 
   const assistantRow = roster.find((r) => r.role === 'admin')
   const requests = (pendingRequests || []).filter(
-    (r) => r.userId && !members.some((m) => m.id === r.userId),
+    (r) => r.userId && !roster.some((m) => (m.userId || m.id) === r.userId),
   )
+  const eligibleSuccessors = members.filter(
+    (m) => m.id !== user?.id && roster.some((r) => (r.userId || r.id) === m.id),
+  )
+
+  function openHandoverModal() {
+    setErr('')
+    const currentAssistantUid = assistantRow ? assistantRow.userId || assistantRow.id : ''
+    const defaultOwner =
+      eligibleSuccessors.find((m) => m.id !== currentAssistantUid)?.id ||
+      eligibleSuccessors[0]?.id ||
+      ''
+    const defaultAssistant =
+      eligibleSuccessors.find((m) => m.id === currentAssistantUid && m.id !== defaultOwner)?.id ||
+      eligibleSuccessors.find((m) => m.id !== defaultOwner)?.id ||
+      ''
+    setReplacementOwnerId(defaultOwner)
+    setReplacementAssistantId(defaultAssistant)
+    setStepDownMode('member')
+    setHandoverOpen(true)
+  }
+
+  async function submitHandover() {
+    if (!isOwner) return
+    if (!replacementOwnerId || !replacementAssistantId || replacementOwnerId === replacementAssistantId) {
+      setErr('لازم تختار مسؤول بديل ومساعد مختلفين عن بعض قبل إلغاء نفسك')
+      return
+    }
+    setBusy('handover')
+    setErr('')
+    try {
+      const removeSelf = stepDownMode === 'leave'
+      await social.transferOwnershipAndStepDown(GROUP, {
+        newOwnerId: replacementOwnerId,
+        assistantId: replacementAssistantId,
+        removeSelf,
+      })
+      setHandoverOpen(false)
+      if (onManagerChange) await onManagerChange()
+      if (!removeSelf) {
+        await loadRoster()
+        setMsg('تم تعيين المسؤول البديل والمساعد وإلغاء نفسك من المسؤولية')
+      }
+    } catch {
+      setErr('تعذر نقل المسؤولية — تأكد من اختيار مسؤول بديل ومساعد وحاول تاني')
+    } finally {
+      setBusy('')
+    }
+  }
 
   return (
     <div className="h-full overflow-y-auto app-surface pb-[calc(5.6rem+env(safe-area-inset-bottom))] md:pb-8">
@@ -396,8 +404,151 @@ export default function TeamPage({
           </div>
         )}
 
+        {/* Manager: join code + assistants — placed first so adding/sharing codes is immediately visible */}
+        {isManager ? (
+          <section className="mt-5 rounded-3xl bg-secondary/[0.07] border border-secondary/25 p-4">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-secondary" /> إدارة الفريق ودعوة الأعضاء
+            </h2>
+
+            {requests.length > 0 && (
+              <div className="mt-3 rounded-2xl bg-amber-400/10 border border-amber-300/30 p-3">
+                <p className="text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
+                  <Inbox className="w-3.5 h-3.5" /> طلبات انضمام ({requests.length})
+                </p>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  {requests.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex items-center justify-between gap-2 rounded-xl bg-black/30 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs text-white truncate">{r.name || 'عضو جديد'}</p>
+                        <p className="text-[10px] text-zinc-500 truncate">
+                          {r.phone || 'مفيش رقم'} · {timeAgo(r.at) || 'طلب جديد'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => approveRequest(r)}
+                        disabled={busy === 'approve:' + (r.userId || r.id)}
+                        className="shrink-0 h-8 px-3 rounded-lg bg-amber-400 text-black text-[10px] font-bold flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        {busy === 'approve:' + (r.userId || r.id) ? '…' : 'إضافة'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <JoinCodeCard isManager={isManager} isOwner={isOwner} />
+
+            <div className="mt-4 pt-3 border-t border-white/10">
+              <p className="text-[11px] text-zinc-400 mb-1 flex items-center gap-1.5">
+                <UserCog className="w-3.5 h-3.5" /> المساعد — شخص واحد بس
+              </p>
+              <p className="text-[10px] text-zinc-500 leading-relaxed mb-2">
+                {isOwner
+                  ? 'المساعد بيتعيّن منك انت. تعيين مساعد جديد بيلغي اللي قبله تلقائيًا. المساعد بيقدر يعدّل الكود ويضيف أعضاء ويعمل اتصالات مباشرة.'
+                  : 'المساعد بيتعيّن من المسؤول بس.'}
+              </p>
+
+              {assistantRow && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-secondary/10 border border-secondary/25 px-3 py-2 mb-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">
+                      {assistantRow.displayName ||
+                        members.find((m) => m.id === (assistantRow.userId || assistantRow.id))?.name ||
+                        'عضو'}
+                    </p>
+                    <p className="text-[10px] text-secondary">المساعد الحالي</p>
+                  </div>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={clearAssistant}
+                      disabled={busy === 'role:none'}
+                      className="shrink-0 h-8 px-3 rounded-lg bg-transparent border border-white/20 text-zinc-300 text-[10px] font-bold disabled:opacity-50"
+                    >
+                      {busy === 'role:none' ? '…' : 'إلغاء المساعد'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {isOwner && (
+                <div className="flex flex-col gap-1.5">
+                  {members
+                    .filter((m) => m.id !== user?.id && roleFor(m.id) !== 'admin')
+                    .map((m) => (
+                      <div
+                        key={m.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-black/30 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs text-white truncate">{m.name || 'عضو'}</p>
+                          <p className="text-[10px] text-zinc-500">
+                            عضو · {timeAgo(m.updatedAt) || 'لسه جديد'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => chooseAssistant(m.id)}
+                          disabled={busy === 'role:' + m.id}
+                          className="shrink-0 h-8 px-3 rounded-lg bg-secondary text-zinc-900 text-[10px] font-bold border border-secondary disabled:opacity-50"
+                        >
+                          {busy === 'role:' + m.id ? '…' : 'تعيين كمساعد'}
+                        </button>
+                      </div>
+                    ))}
+                  {members.filter((m) => m.id !== user?.id).length === 0 && (
+                    <p className="text-[11px] text-zinc-500">
+                      مفيش أعضاء تانيين لسه — انسخ الدعوة وابعت الكود للفريق.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {isOwner && (
+              <div className="mt-4 pt-3 border-t border-white/10">
+                <p className="text-[11px] text-zinc-300 font-semibold mb-1 flex items-center gap-1.5">
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-amber-300" /> إلغاء نفسي من المسؤولية
+                </p>
+                <p className="text-[10px] text-zinc-500 leading-relaxed mb-2.5">
+                  تقدر تلغي نفسك من دور المسؤول، لكن لازم تعيّن الأول <strong className="text-zinc-300">مسؤول بديل</strong> و<strong className="text-zinc-300">مساعد</strong> مكانه في نفس الخطوة.
+                </p>
+                {eligibleSuccessors.length >= 2 ? (
+                  <button
+                    type="button"
+                    onClick={openHandoverModal}
+                    disabled={busy === 'handover'}
+                    className="w-full h-10 rounded-xl bg-amber-400/15 border border-amber-300/35 text-amber-200 text-xs font-bold flex items-center justify-center gap-2 hover:bg-amber-400/20 transition disabled:opacity-50"
+                  >
+                    <ArrowLeftRight className="w-4 h-4" />
+                    تعيين بديل ومساعد وإلغاء نفسي من المسؤول
+                  </button>
+                ) : (
+                  <p className="text-[10px] text-amber-300/90 rounded-xl bg-amber-400/10 border border-amber-300/25 px-3 py-2 leading-relaxed">
+                    لازم يكون في عضوين على الأقل في الفريق غيرك عشان تقدر تعيّن مسؤول بديل ومساعد قبل ما تلغي نفسك.
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+        ) : (
+          <section className="mt-5 rounded-2xl bg-white/[0.03] border border-white/10 px-4 py-3">
+            <p className="text-xs text-zinc-300 font-semibold">إدارة كود الانضمام متاحة للمسؤول أو المساعد فقط</p>
+            <p className="text-[11px] text-zinc-500 mt-1">
+              الحساب الحالي: <span dir="ltr">{user?.email || '—'}</span>
+            </p>
+          </section>
+        )}
+
         {/* My profile */}
-        <section className="mt-5 rounded-3xl bg-white/[0.04] border border-white/10 p-4">
+        <section className="mt-3 rounded-3xl bg-white/[0.04] border border-white/10 p-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <User className="w-4 h-4 text-secondary" /> بياناتي
@@ -500,164 +651,6 @@ export default function TeamPage({
             {diag?.permission === 'granted' ? 'إعادة تفعيل' : 'تفعيل التنبيهات'}
           </button>
         </section>
-
-        {/* Manager: join code + assistants */}
-        {isManager && (
-          <section className="mt-3 rounded-3xl bg-secondary/[0.07] border border-secondary/25 p-4">
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-secondary" /> إدارة الفريق
-            </h2>
-
-            {requests.length > 0 && (
-              <div className="mt-3 rounded-2xl bg-amber-400/10 border border-amber-300/30 p-3">
-                <p className="text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
-                  <Inbox className="w-3.5 h-3.5" /> طلبات انضمام ({requests.length})
-                </p>
-                <div className="mt-2 flex flex-col gap-1.5">
-                  {requests.map((r) => (
-                    <div
-                      key={r.id}
-                      className="flex items-center justify-between gap-2 rounded-xl bg-black/30 px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs text-white truncate">{r.name || 'عضو جديد'}</p>
-                        <p className="text-[10px] text-zinc-500 truncate">
-                          {r.phone || 'مفيش رقم'} · {timeAgo(r.at) || 'طلب جديد'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => approveRequest(r)}
-                        disabled={busy === 'approve:' + (r.userId || r.id)}
-                        className="shrink-0 h-8 px-3 rounded-lg bg-amber-400 text-black text-[10px] font-bold flex items-center gap-1 disabled:opacity-50"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        {busy === 'approve:' + (r.userId || r.id) ? '…' : 'إضافة'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <p className="text-[11px] text-zinc-400 mt-3 mb-1">كود الانضمام</p>
-            <p className="text-[10px] text-zinc-500 leading-relaxed mb-2">
-              اضبط هذا الكود لتحديد الكود المستخدم للانضمام
-            </p>
-            {savedCode ? (
-              <div className="flex items-center gap-2">
-                <div className="flex-1 h-11 rounded-2xl bg-black/50 border border-white/10 px-4 flex items-center font-display tracking-[0.25em] text-white text-lg">
-                  {savedCode}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => copy(savedCode, 'code')}
-                  className="w-11 h-11 rounded-2xl bg-white/[0.08] border border-white/10 grid place-items-center text-zinc-300"
-                  aria-label="نسخ الكود"
-                >
-                  {copied === 'code' ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                </button>
-              </div>
-            ) : (
-              <p className="text-[11px] text-zinc-500">
-                الكود مش معروض هنا — اكتب كود جديد لتغييره، أو اطلبه من مسؤول الفريق.
-              </p>
-            )}
-            <div className="flex gap-2 mt-2">
-              <input
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="كود جديد"
-                className="flex-1 min-w-0 h-11 rounded-2xl bg-black/40 border border-white/10 px-4 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-secondary/60"
-              />
-              <button
-                type="button"
-                onClick={saveCode}
-                disabled={busy === 'code'}
-                className="h-11 px-4 rounded-2xl bg-secondary text-zinc-900 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {busy === 'code' ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                حفظ
-              </button>
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-white/10">
-              <p className="text-[11px] text-zinc-400 mb-1 flex items-center gap-1.5">
-                <UserCog className="w-3.5 h-3.5" /> المساعد — شخص واحد بس
-              </p>
-              <p className="text-[10px] text-zinc-500 leading-relaxed mb-2">
-                {isOwner
-                  ? 'المساعد بيتعيّن منك انت. تعيين مساعد جديد بيلغي اللي قبله تلقائيًا. المساعد بيقدر يعدّل الكود ويضيف أعضاء ويعمل اتصالات مباشرة.'
-                  : 'المساعد بيتعيّن من المسؤول بس.'}
-              </p>
-
-              {assistantRow && (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-secondary/10 border border-secondary/25 px-3 py-2 mb-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white truncate">
-                      {assistantRow.displayName ||
-                        members.find((m) => m.id === (assistantRow.userId || assistantRow.id))?.name ||
-                        'عضو'}
-                    </p>
-                    <p className="text-[10px] text-secondary">المساعد الحالي</p>
-                  </div>
-                  {isOwner && (
-                    <button
-                      type="button"
-                      onClick={clearAssistant}
-                      disabled={busy === 'role:none'}
-                      className="shrink-0 h-8 px-3 rounded-lg bg-transparent border border-white/20 text-zinc-300 text-[10px] font-bold disabled:opacity-50"
-                    >
-                      {busy === 'role:none' ? '…' : 'إلغاء المساعد'}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {isOwner && (
-                <div className="flex flex-col gap-1.5">
-                  {members
-                    .filter((m) => m.id !== user?.id && roleFor(m.id) !== 'admin')
-                    .map((m) => (
-                      <div
-                        key={m.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-black/30 px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs text-white truncate">{m.name || 'عضو'}</p>
-                          <p className="text-[10px] text-zinc-500">
-                            عضو · {timeAgo(m.updatedAt) || 'لسه جديد'}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => chooseAssistant(m.id)}
-                          disabled={busy === 'role:' + m.id}
-                          className="shrink-0 h-8 px-3 rounded-lg bg-secondary text-zinc-900 text-[10px] font-bold border border-secondary disabled:opacity-50"
-                        >
-                          {busy === 'role:' + m.id ? '…' : 'تعيين كمساعد'}
-                        </button>
-                      </div>
-                    ))}
-                  {members.filter((m) => m.id !== user?.id).length === 0 && (
-                    <p className="text-[11px] text-zinc-500">
-                      مفيش أعضاء تانيين لسه — ابعت كود الانضمام للفريق.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => copy(appUrl(), 'link')}
-              className="mt-3 w-full h-11 rounded-2xl bg-white/[0.06] border border-white/10 text-zinc-200 text-xs font-semibold flex items-center justify-center gap-2"
-            >
-              {copied === 'link' ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-              نسخ رابط التطبيق
-            </button>
-          </section>
-        )}
 
         {/* Roster */}
         <section className="mt-3 rounded-3xl bg-white/[0.04] border border-white/10 p-4">
@@ -930,6 +923,129 @@ export default function TeamPage({
                 type="button"
                 onClick={() => setConfirmAction(null)}
                 className="flex-1 h-11 rounded-2xl bg-white/[0.08] border border-white/10 text-zinc-200 text-xs font-semibold"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Owner handover modal: must appoint both replacement owner and assistant */}
+      {handoverOpen && (
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm grid place-items-center p-4 overflow-y-auto">
+          <div className="w-full max-w-md rounded-3xl bg-zinc-900 border border-white/15 p-5 shadow-2xl my-auto">
+            <h3 className="font-display text-base text-white flex items-center gap-2">
+              <ArrowLeftRight className="w-4 h-4 text-amber-300" />
+              إلغاء نفسي من المسؤولية
+            </h3>
+            <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+              قبل حذف نفسك من المسؤول، اختار المسؤول البديل والمساعد اللي هيتولوا إدارة الفريق فورًا.
+            </p>
+
+            <div className="mt-4 flex flex-col gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-zinc-300 mb-1.5">
+                  ١. المسؤول البديل (إلزامي)
+                </label>
+                <select
+                  value={replacementOwnerId}
+                  onChange={(e) => {
+                    const nextId = e.target.value
+                    setReplacementOwnerId(nextId)
+                    if (replacementAssistantId === nextId) {
+                      const alt = eligibleSuccessors.find((m) => m.id !== nextId)?.id || ''
+                      setReplacementAssistantId(alt)
+                    }
+                  }}
+                  className="w-full h-11 rounded-2xl bg-black/50 border border-white/15 px-3 text-xs text-white focus:outline-none focus:border-amber-300/60"
+                >
+                  <option value="">اختر المسؤول البديل…</option>
+                  {eligibleSuccessors.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name || 'عضو'} {m.memberNo ? `(${memberNoLabel(m)})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-zinc-300 mb-1.5">
+                  ٢. المساعد الجديد (إلزامي)
+                </label>
+                <select
+                  value={replacementAssistantId}
+                  onChange={(e) => setReplacementAssistantId(e.target.value)}
+                  className="w-full h-11 rounded-2xl bg-black/50 border border-white/15 px-3 text-xs text-white focus:outline-none focus:border-secondary/60"
+                >
+                  <option value="">اختر المساعد…</option>
+                  {eligibleSuccessors
+                    .filter((m) => m.id !== replacementOwnerId)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name || 'عضو'} {m.memberNo ? `(${memberNoLabel(m)})` : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-semibold text-zinc-300 mb-1.5">
+                  ٣. وضعك بعد إلغاء نفسك من المسؤول
+                </p>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStepDownMode('member')}
+                    className={`rounded-2xl border p-3 text-start transition ${
+                      stepDownMode === 'member'
+                        ? 'bg-secondary/15 border-secondary/50 text-white'
+                        : 'bg-black/30 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">إلغاء نفسي من المسؤول والبقاء كعضو عادي</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">
+                      تتنقل صلاحيات المسؤول للمسؤول البديل وتفضل في الفريق كعضو.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStepDownMode('leave')}
+                    className={`rounded-2xl border p-3 text-start transition ${
+                      stepDownMode === 'leave'
+                        ? 'bg-red-500/15 border-red-400/50 text-white'
+                        : 'bg-black/30 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">حذف نفسي والخروج من الفريق نهائيًا</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">
+                      تتنقل الإدارة للبديل والمساعد ويتم حذف عضويتك من الفريق فورًا.
+                    </p>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={submitHandover}
+                disabled={
+                  busy === 'handover' ||
+                  !replacementOwnerId ||
+                  !replacementAssistantId ||
+                  replacementOwnerId === replacementAssistantId
+                }
+                className="flex-1 h-11 rounded-2xl bg-primary text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-45"
+              >
+                {busy === 'handover' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                تأكيد التعيين وإلغاء نفسي
+              </button>
+              <button
+                type="button"
+                onClick={() => setHandoverOpen(false)}
+                disabled={busy === 'handover'}
+                className="w-24 h-11 rounded-2xl bg-white/[0.08] border border-white/10 text-zinc-200 text-xs font-semibold disabled:opacity-45"
               >
                 إلغاء
               </button>

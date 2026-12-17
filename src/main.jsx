@@ -5,6 +5,9 @@ import App from './App.jsx'
 import './index.css'
 import { resolveFaceLang } from './lib/_lang.js'
 import { onIdentityChange, identityAccountEpoch } from './lib/_identity-change'
+import { initAudioUnlock } from './lib/sirenAudio'
+
+initAudioUnlock()
 
 // ── Sync theme-color meta with CSS --color-bg ──
 ;(() => {
@@ -61,20 +64,6 @@ import { onIdentityChange, identityAccountEpoch } from './lib/_identity-change'
     if (document.body.scrollTop !== 0) document.body.scrollTop = 0
   }
   window.addEventListener('scroll', pin, { passive: false })
-
-  document.addEventListener(
-    'touchend',
-    (e) => {
-      const el = e.target
-      const dominated =
-        el.tagName === 'TEXTAREA' ||
-        (el.tagName === 'INPUT' && /^(text|search|url|email|password|number|tel)$/.test(el.type))
-      if (!dominated || document.activeElement === el) return
-      e.preventDefault()
-      el.focus({ preventScroll: true })
-    },
-    false,
-  )
 
   sync()
 })()

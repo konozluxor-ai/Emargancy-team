@@ -42,6 +42,9 @@ body {
   70%  { transform: scale(1.32); opacity: 0; }
   100% { transform: scale(1.32); opacity: 0; }
 }
+.ring-pulse {
+  position: relative;
+}
 .ring-pulse::after {
   content: '';
   position: absolute;
@@ -49,6 +52,7 @@ body {
   border-radius: 9999px;
   border: 2px solid rgba(239, 68, 68, 0.65);
   animation: pulse-ring 2.2s ease-out infinite;
+  pointer-events: none;
 }
 
 @keyframes siren-flash {

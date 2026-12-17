@@ -156,7 +156,7 @@ export default function PermissionGate({ disabled = false }) {
       >
         <div className="p-5 md:p-6 overflow-y-auto flex-1 min-h-0">
           <div className="flex items-start gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-primary/15 border border-primary/30 grid place-items-center shrink-0 ring-pulse">
+            <div className="relative w-12 h-12 rounded-2xl bg-primary/15 border border-primary/30 grid place-items-center shrink-0 ring-pulse">
               <BellRing className="w-6 h-6 text-primary" />
             </div>
             <div className="min-w-0 flex-1">
@@ -169,7 +169,7 @@ export default function PermissionGate({ disabled = false }) {
               type="button"
               onClick={close}
               aria-label={t('إغلاق')}
-              className="shrink-0 w-9 h-9 rounded-xl bg-white/[0.06] border border-white/10 grid place-items-center text-zinc-300 hover:text-white transition"
+              className="shrink-0 w-9 h-9 rounded-xl bg-white/[0.06] border border-white/10 grid place-items-center text-zinc-300 hover:text-white transition cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -194,7 +194,7 @@ export default function PermissionGate({ disabled = false }) {
                   type="button"
                   onClick={allow}
                   disabled={busy}
-                  className="shrink-0 min-h-[44px] rounded-xl bg-primary text-black font-display text-sm px-4 disabled:opacity-60 flex items-center gap-2"
+                  className="shrink-0 min-h-[44px] rounded-xl bg-primary text-black font-display text-sm px-4 disabled:opacity-60 flex items-center gap-2 cursor-pointer"
                 >
                   {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <BellRing className="w-4 h-4" />}
                   {t('اسمح بالتنبيهات')}
@@ -222,7 +222,7 @@ export default function PermissionGate({ disabled = false }) {
                   type="button"
                   onClick={install}
                   disabled={busy}
-                  className="shrink-0 min-h-[44px] rounded-xl border border-secondary/50 bg-secondary/10 text-secondary font-display text-sm px-4 disabled:opacity-60 flex items-center gap-2"
+                  className="shrink-0 min-h-[44px] rounded-xl border border-secondary/50 bg-secondary/10 text-secondary font-display text-sm px-4 disabled:opacity-60 flex items-center gap-2 cursor-pointer"
                 >
                   <Smartphone className="w-4 h-4" />
                   {t('تثبيت التطبيق')}
@@ -258,7 +258,7 @@ export default function PermissionGate({ disabled = false }) {
           <button
             type="button"
             onClick={close}
-            className="flex-1 min-h-[46px] rounded-xl bg-primary text-black font-display text-sm flex items-center justify-center gap-2 active:scale-[0.99] transition"
+            className="flex-1 min-h-[46px] rounded-xl bg-primary text-black font-display text-sm flex items-center justify-center gap-2 active:scale-[0.99] transition cursor-pointer"
           >
             {granted ? t('المتابعة للتطبيق') : t('تخطي والمتابعة للتطبيق')}
             <ArrowLeft className={`w-4 h-4 ${isRTL() ? '' : 'rotate-180'}`} />

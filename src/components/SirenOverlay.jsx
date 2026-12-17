@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Siren, X, Footprints, CheckCircle2, Clock, Volume2, VolumeX } from 'lucide-react'
 import { useLiveShared } from '../lib/useLive'
 import { t, clockT } from '../i18n'
 import { useSilentMode } from '../hooks/useSilentMode'
 import { triggerPsychSupport } from '../lib/psychModal'
+import { startLoopingSound } from '../lib/sirenAudio'
 import {
   SIREN_WINDOW_MS,
   sirenUrl,
@@ -16,15 +17,27 @@ import {
   dismissSiren,
 } from '../teamStore'
 import { reachesMe } from '../areas'
+
 export default function SirenOverlay({ user, myName }) {
   const [silentMode] = useSilentMode()
-  const { data: alerts } = useLiveShared('alerts', { limit: 6, order: '-createdAt' })
+  const { data: alerts, loading: alertsLoading } = useLiveShared('alerts', {
+    limit: 25,
+    order: '-createdAt',
+  })
+  const { data: myResponses } = useLiveShared('responses', {
+    filters: { userId: user?.id || '__none__' },
+    limit: 100,
+    enabled: !!user?.id,
+  })
   const [dismissed, setDismissed] = useState(() => dismissedSirenIds())
   const [muted, setMuted] = useState(false)
   const [blocked, setBlocked] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const audioRef = useRef(null)
+  const [liveArrivedAt, setLiveArrivedAt] = useState({})
+  const playerRef = useRef(null)
   const vibratedRef = useRef(new Set())
+  const initSnapRef = useRef(false)
+  const knownIdsRef = useRef(new Set())
   // الاستدعاء الخاص بيوصل المنطقة الأول — الساعة دي بتخلّي الصفارة تفتح
   // عند باقي الفريق لوحدها أول ما الموجة التانية تيجي.
   const [now, setNow] = useState(() => Date.now())
@@ -34,32 +47,52 @@ export default function SirenOverlay({ user, myName }) {
     return () => clearInterval(id)
   }, [])
 
-  const latest = (alerts || []).find(
-    (a) =>
-      a.status === 'active' &&
-      (!a.kind || a.kind === 'sos') &&
-      reachesMe(a, user?.id, now),
+  useEffect(() => {
+    if (alertsLoading) return
+    const rows = alerts || []
+    if (!initSnapRef.current) {
+      initSnapRef.current = true
+      for (const a of rows) {
+        if (a?.id) knownIdsRef.current.add(a.id)
+      }
+      return
+    }
+    const added = {}
+    let hasNew = false
+    const ts = Date.now()
+    for (const a of rows) {
+      if (a?.id && !knownIdsRef.current.has(a.id)) {
+        knownIdsRef.current.add(a.id)
+        added[a.id] = ts
+        hasNew = true
+      }
+    }
+    if (hasNew) {
+      setLiveArrivedAt((prev) => ({ ...prev, ...added }))
+    }
+  }, [alerts, alertsLoading])
+
+  const answeredIds = useMemo(
+    () => new Set((myResponses || []).map((r) => r.alertId).filter(Boolean)),
+    [myResponses],
   )
-  const candidate =
-    latest &&
-    latest.byId !== user?.id &&
-    !dismissed.includes(latest.id) &&
-    ageMs(latest.createdAt) < SIREN_WINDOW_MS
-      ? latest
-      : null
 
-  const candidateId = candidate?.id || null
+  const active =
+    (alerts || []).find((a) => {
+      if (!a || a.status !== 'active') return false
+      if (a.kind && a.kind !== 'sos') return false
+      if (!a.byId || a.byId === user?.id) return false
+      if (dismissed.includes(a.id)) return false
+      if (answeredIds.has(a.id)) return false
+      if (!reachesMe(a, user?.id, now)) return false
+      const liveAt = liveArrivedAt[a.id]
+      if (typeof liveAt === 'number') {
+        return now - liveAt < SIREN_WINDOW_MS
+      }
+      if (!a.createdAt) return true
+      return ageMs(a.createdAt) < SIREN_WINDOW_MS
+    }) || null
 
-  // Did I already answer this one? Then there is nothing to wake me up about.
-  const { data: myResponses } = useLiveShared('responses', {
-    filters: candidateId
-      ? { alertId: candidateId, userId: user?.id }
-      : { alertId: '__none__' },
-    limit: 5,
-  })
-  const alreadyAnswered = (myResponses || []).length > 0
-
-  const active = candidate && !alreadyAnswered ? candidate : null
   const activeId = active?.id || null
 
   useEffect(() => {
@@ -82,18 +115,15 @@ export default function SirenOverlay({ user, myName }) {
       return undefined
     }
     if (muted) return undefined
-    const el = new Audio(sirenUrl())
-    el.loop = true
-    el.volume = 0.85
-    audioRef.current = el
-    const p = el.play()
-    if (p && p.catch) {
-      p.catch(() => {
-        // Browsers block sound until the user has touched the page once.
-        // Say so instead of pretending the siren is playing.
-        setBlocked(true)
-      })
-    }
+
+    const player = startLoopingSound(sirenUrl(), {
+      volume: 0.85,
+      kind: 'siren',
+      onBlocked: () => setBlocked(true),
+      onPlaying: () => setBlocked(false),
+    })
+    playerRef.current = player
+
     if (navigator.vibrate) {
       try {
         navigator.vibrate([600, 250, 600, 250, 900])
@@ -102,13 +132,8 @@ export default function SirenOverlay({ user, myName }) {
       }
     }
     return () => {
-      try {
-        el.pause()
-        el.currentTime = 0
-      } catch {
-        /* ignore */
-      }
-      audioRef.current = null
+      player.stop()
+      if (playerRef.current === player) playerRef.current = null
       if (navigator.vibrate) {
         try {
           navigator.vibrate(0)
@@ -141,11 +166,20 @@ export default function SirenOverlay({ user, myName }) {
   function playNow() {
     setMuted(false)
     setBlocked(false)
-    setAttempt((a) => a + 1)
+    if (playerRef.current) {
+      playerRef.current.retry()
+    } else {
+      setAttempt((a) => a + 1)
+    }
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[80] siren-flash flex flex-col items-center justify-between px-5 py-10 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)]">
+    <div
+      onClick={() => {
+        if (blocked && !muted) playNow()
+      }}
+      className="fixed inset-0 z-[120] siren-flash flex flex-col items-center justify-between px-5 py-10 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)]"
+    >
       <div className="w-full flex items-center justify-between">
         <button
           onClick={() => setMuted((m) => !m)}
@@ -180,7 +214,10 @@ export default function SirenOverlay({ user, myName }) {
 
         {blocked && (
           <button
-            onClick={playNow}
+            onClick={(e) => {
+              e.stopPropagation()
+              playNow()
+            }}
             className="mt-4 h-10 px-4 rounded-full bg-black/35 border border-white/30 text-white text-[11px] font-semibold flex items-center gap-2"
           >
             <Volume2 className="w-4 h-4" />
@@ -189,7 +226,10 @@ export default function SirenOverlay({ user, myName }) {
         )}
         {muted && (
           <button
-            onClick={playNow}
+            onClick={(e) => {
+              e.stopPropagation()
+              playNow()
+            }}
             className="mt-4 h-10 px-4 rounded-full bg-black/35 border border-white/30 text-white text-[11px] font-semibold flex items-center gap-2"
           >
             <Volume2 className="w-4 h-4" />

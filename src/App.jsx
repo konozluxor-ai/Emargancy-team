@@ -14,7 +14,6 @@ import {
 } from 'lucide-react'
 import { auth } from './lib/auth'
 import { social } from './lib/social'
-import { db } from './lib/db'
 import { push } from './lib/push'
 import { useLiveShared } from './lib/useLive'
 import { GROUP, activeMembers, displayNameOf, ensureMyMemberRow } from './teamStore'
@@ -92,9 +91,11 @@ function TopBar({ lang, onPick }) {
   )
 }
 
-function Shell({ user, lang, pickLang, onShowWelcome }) {
+function Shell({ user, initialRole, lang, pickLang, onShowWelcome, onRoleRefresh }) {
   const { data: memberRows } = useLiveShared('members', { limit: 200, order: '-updatedAt' })
-  const [isManager, setIsManager] = useState(auth.isAppOwner())
+  const [role, setRole] = useState(initialRole || null)
+  const isOwner = role === 'owner'
+  const isManager = role === 'owner' || role === 'admin'
   const { data: contactRows } = useLiveShared('memberContacts', {
     filters: isManager ? {} : { userId: user?.id || '__none__' },
     limit: 200,
@@ -105,13 +106,14 @@ function Shell({ user, lang, pickLang, onShowWelcome }) {
   const keepAwake = useKeepAwake()
 
   const resolveManager = useCallback(async () => {
-    if (auth.isAppOwner()) {
-      setIsManager(true)
-      return
-    }
-    const can = await social.canAdmin(GROUP).catch(() => false)
-    setIsManager(!!can)
-  }, [])
+    const nextRole = await social.getMyRole(GROUP).catch(() => null)
+    setRole(nextRole)
+    if (onRoleRefresh) onRoleRefresh(nextRole)
+  }, [user?.id, onRoleRefresh])
+
+  useEffect(() => {
+    setRole(initialRole || null)
+  }, [initialRole])
 
   useEffect(() => {
     resolveManager()
@@ -143,7 +145,6 @@ function Shell({ user, lang, pickLang, onShowWelcome }) {
 
   const mine = list.find((m) => m.id === user?.id)
   const myName = mine?.name || displayNameOf(user)
-  const isOwner = auth.isAppOwner()
   const hideTabBar = location.pathname.startsWith('/call/')
 
   return (
@@ -208,7 +209,7 @@ function Shell({ user, lang, pickLang, onShowWelcome }) {
           <div className="min-w-0">
             <p className="text-[11px] text-gray-300 truncate">{myName}</p>
             <p className="text-[10px] text-gray-600 mt-0.5">
-              {isManager ? t('مسؤول الفريق') : t('عضو')}
+              {isOwner ? t('مسؤول الفريق') : isManager ? t('مساعد المسؤول') : t('عضو')}
             </p>
           </div>
         </div>
@@ -321,6 +322,7 @@ function Shell({ user, lang, pickLang, onShowWelcome }) {
                   user={user}
                   member={mine}
                   isManager={isManager}
+                  isOwner={isOwner}
                   lang={lang}
                   onPick={pickLang}
                   keepAwake={keepAwake}
@@ -375,6 +377,7 @@ export default function App() {
   const [authResolved, setAuthResolved] = useState(false)
   const [checking, setChecking] = useState(true)
   const [joined, setJoined] = useState(false)
+  const [myRole, setMyRole] = useState(null)
   const [lang, setLangState] = useState(() => initLang())
   const [showWelcome, setShowWelcome] = useState(true)
 
@@ -418,11 +421,15 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (typeof push === 'undefined' || !push.isSupported || !push.isSupported()) return
-    if (push.getPermission && push.getPermission() === 'granted') {
+    if (!authResolved || !user?.id || !joined) {
+      push.unsubscribe()
+      return undefined
+    }
+    if (push.isSupported && push.isSupported()) {
       push.subscribe().catch(() => {})
     }
-  }, [])
+    return undefined
+  }, [authResolved, user?.id, joined])
 
   useEffect(() => {
     if (!authResolved) return undefined
@@ -449,40 +456,21 @@ export default function App() {
       if (first) setChecking(true)
       if (!user) {
         if (alive) {
+          setMyRole(null)
           setJoined(false)
           setChecking(false)
         }
         return
       }
       if (auth.isAppOwner()) {
-        try {
-          await db.upsertShared('config', { name: 'فريق الطوارئ' }, 'team', {
-            groupId: GROUP,
-            visibleTo: 'group',
-          })
-        } catch {
-          /* ignore */
-        }
-        try {
-          await social.claimGroupOwnership(GROUP)
-          await social.joinGroup(GROUP)
-        } catch {
-          /* ignore */
-        }
-        try {
-          await social.setGroupClosed(GROUP, true)
-        } catch {
-          /* ignore */
-        }
-        if (alive) {
-          setJoined(true)
-          setChecking(false)
-        }
-        return
+        await social.bootstrapOwnerIfUnclaimed().catch(() => false)
       }
       const { role, failed } = await readRole()
       if (alive) {
-        if (!failed) setJoined(!!role)
+        if (!failed) {
+          setMyRole(role)
+          setJoined(!!role)
+        }
         setChecking(false)
         firstResolve.current = false
       }
@@ -493,7 +481,15 @@ export default function App() {
     }
   }, [authResolved, user?.id, user, netTick])
 
-  const handleJoined = useCallback(() => setJoined(true), [])
+  const handleJoined = useCallback(() => {
+    setJoined(true)
+    social.getMyRole(GROUP).then((r) => setMyRole(r)).catch(() => {})
+  }, [])
+
+  const handleRoleRefresh = useCallback((nextRole) => {
+    setMyRole(nextRole || null)
+    if (!nextRole) setJoined(false)
+  }, [])
 
   return (
     <HashRouter>
@@ -520,7 +516,14 @@ export default function App() {
           ) : !user || !joined ? (
             <JoinScreen user={user} checking={checking} onJoined={handleJoined} />
           ) : (
-            <Shell user={user} lang={lang} pickLang={pickLang} onShowWelcome={openWelcome} />
+            <Shell
+              user={user}
+              initialRole={myRole}
+              lang={lang}
+              pickLang={pickLang}
+              onShowWelcome={openWelcome}
+              onRoleRefresh={handleRoleRefresh}
+            />
           )}
         </div>
       </div>

@@ -66,7 +66,7 @@ export default function ProfileFields({ value, onChange, email, showName = true 
             dir="ltr"
             value={v.phone || ''}
             onChange={(e) => set({ phone: e.target.value })}
-            placeholder="201012345678"
+            placeholder="مثال: 201012345678 (اختياري)"
             className={inputCls}
           />
         </Field>
@@ -80,7 +80,7 @@ export default function ProfileFields({ value, onChange, email, showName = true 
             dir="ltr"
             value={v.whatsapp || ''}
             onChange={(e) => set({ whatsapp: e.target.value })}
-            placeholder="201012345678"
+            placeholder="مثال: 201012345678 (اختياري)"
             className={inputCls}
           />
           <button

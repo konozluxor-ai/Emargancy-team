@@ -40,7 +40,8 @@ service cloud.firestore {
 
     function isOwner() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'konozluxor@gmail.com' ||
+        (!exists(/databases/$(database)/documents/groupConfig/main) &&
+         request.auth.token.email == 'konozluxor@gmail.com') ||
         (exists(/databases/$(database)/documents/groupConfig/main) &&
          get(/databases/$(database)/documents/groupConfig/main).data.ownerId == request.auth.uid) ||
         (exists(/databases/$(database)/documents/groupMembers/$(request.auth.uid)) &&
@@ -460,10 +461,19 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && configId == 'main' &&
         isValidGroupConfig(incoming()) &&
         isOwner() &&
-        incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['closed', 'name', 'ownerEmail', 'updatedAt']);
+        incoming().updatedAt == request.time && (
+          (incoming().ownerId == existing().ownerId &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['closed', 'name', 'ownerEmail', 'updatedAt'])) ||
+          (incoming().ownerId != existing().ownerId &&
+           incoming().ownerId != request.auth.uid &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'ownerEmail', 'updatedAt']) &&
+           exists(/databases/$(database)/documents/groupMembers/$(incoming().ownerId)) &&
+           existsAfter(/databases/$(database)/documents/groupMembers/$(incoming().ownerId)) &&
+           getAfter(/databases/$(database)/documents/groupMembers/$(incoming().ownerId)).data.role == 'owner' &&
+           (!existsAfter(/databases/$(database)/documents/groupMembers/$(existing().ownerId)) ||
+            getAfter(/databases/$(database)/documents/groupMembers/$(existing().ownerId)).data.role == 'member'))
+        );
       allow delete: if false;
     }
 
@@ -474,7 +484,10 @@ service cloud.firestore {
         isValidGroupMember(incoming(), memberId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          (isOwner() && incoming().role in ['owner', 'admin', 'member']) ||
+          (isOwner() && incoming().role in ['owner', 'admin', 'member'] &&
+           (incoming().role != 'owner' ||
+            (existsAfter(/databases/$(database)/documents/groupConfig/main) &&
+             getAfter(/databases/$(database)/documents/groupConfig/main).data.ownerId == memberId))) ||
           (isManager() && incoming().role == 'member')
         );
       allow update: if isVerifiedUser() && isValidId(memberId) &&
@@ -484,16 +497,26 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (isOwner() && incoming().role in ['owner', 'admin', 'member'] &&
+           (incoming().role != 'owner' ||
+            (existsAfter(/databases/$(database)/documents/groupConfig/main) &&
+             getAfter(/databases/$(database)/documents/groupConfig/main).data.ownerId == memberId)) &&
+           (incoming().role == 'owner' ||
+            !existsAfter(/databases/$(database)/documents/groupConfig/main) ||
+            getAfter(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId) &&
            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'photoUrl', 'updatedAt'])) ||
           (memberId == request.auth.uid && isTeamMember() && incoming().role == existing().role &&
            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']))
         );
-      allow delete: if isVerifiedUser() && isValidId(memberId) &&
-        existing().role != 'owner' &&
-        (!exists(/databases/$(database)/documents/groupConfig/main) ||
-         get(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId) && (
-          memberId == request.auth.uid || isManager()
-        );
+      allow delete: if isVerifiedUser() && isValidId(memberId) && (
+        (existing().role != 'owner' &&
+         (!exists(/databases/$(database)/documents/groupConfig/main) ||
+          get(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId) &&
+         (memberId == request.auth.uid || isManager())) ||
+        (memberId == request.auth.uid &&
+         isOwner() &&
+         existsAfter(/databases/$(database)/documents/groupConfig/main) &&
+         getAfter(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId)
+      );
     }
 
     match /configSecrets/{secretId} {
@@ -509,10 +532,17 @@ service cloud.firestore {
         isValidConfigSecret(incoming()) &&
         isManager() &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().groupId == existing().groupId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'updatedBy', 'updatedAt']);
+        incoming().updatedAt == request.time && (
+          ('groupId' in existing() && 'createdAt' in existing() &&
+           incoming().groupId == existing().groupId &&
+           incoming().createdAt == existing().createdAt &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['code', 'updatedBy', 'updatedAt'])) ||
+          ((!('groupId' in existing()) || !('createdAt' in existing())) &&
+           (!('groupId' in existing()) || incoming().groupId == existing().groupId) &&
+           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+           ('createdAt' in existing() || incoming().createdAt == request.time) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['groupId', 'code', 'updatedBy', 'createdAt', 'updatedAt']))
+        );
       allow delete: if false;
     }
 
@@ -529,9 +559,17 @@ service cloud.firestore {
         isValidJoinCodeHash(incoming()) &&
         isManager() &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'updatedAt']);
+        incoming().updatedAt == request.time && (
+          ('groupId' in existing() && 'createdAt' in existing() &&
+           incoming().groupId == existing().groupId &&
+           incoming().createdAt == existing().createdAt &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['updatedBy', 'updatedAt'])) ||
+          ((!('groupId' in existing()) || !('createdAt' in existing())) &&
+           (!('groupId' in existing()) || incoming().groupId == existing().groupId) &&
+           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+           ('createdAt' in existing() || incoming().createdAt == request.time) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['groupId', 'updatedBy', 'createdAt', 'updatedAt']))
+        );
       allow delete: if isVerifiedUser() && isValidHashId(hashId) && isManager();
     }
 
@@ -578,13 +616,18 @@ service cloud.firestore {
            incoming().removed == existing().removed &&
            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'memberNo', 'photo', 'lat', 'lng', 'updatedAt']))
         );
-      allow delete: if isVerifiedUser() && isValidId(memberId) &&
-        isManager() &&
-        memberId != request.auth.uid &&
-        (!exists(/databases/$(database)/documents/groupMembers/$(memberId)) ||
-         get(/databases/$(database)/documents/groupMembers/$(memberId)).data.role != 'owner') &&
-        (!exists(/databases/$(database)/documents/groupConfig/main) ||
-         get(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId);
+      allow delete: if isVerifiedUser() && isValidId(memberId) && (
+        (isManager() &&
+         memberId != request.auth.uid &&
+         (!exists(/databases/$(database)/documents/groupMembers/$(memberId)) ||
+          get(/databases/$(database)/documents/groupMembers/$(memberId)).data.role != 'owner') &&
+         (!exists(/databases/$(database)/documents/groupConfig/main) ||
+          get(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId)) ||
+        (memberId == request.auth.uid &&
+         isOwner() &&
+         existsAfter(/databases/$(database)/documents/groupConfig/main) &&
+         getAfter(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId)
+      );
     }
 
     match /memberContacts/{memberId} {
@@ -607,13 +650,18 @@ service cloud.firestore {
           (isManager() &&
            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'whatsapp', 'birthdate', 'address', 'updatedAt']))
         );
-      allow delete: if isVerifiedUser() && isValidId(memberId) &&
-        isManager() &&
-        memberId != request.auth.uid &&
-        (!exists(/databases/$(database)/documents/groupMembers/$(memberId)) ||
-         get(/databases/$(database)/documents/groupMembers/$(memberId)).data.role != 'owner') &&
-        (!exists(/databases/$(database)/documents/groupConfig/main) ||
-         get(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId);
+      allow delete: if isVerifiedUser() && isValidId(memberId) && (
+        (isManager() &&
+         memberId != request.auth.uid &&
+         (!exists(/databases/$(database)/documents/groupMembers/$(memberId)) ||
+          get(/databases/$(database)/documents/groupMembers/$(memberId)).data.role != 'owner') &&
+         (!exists(/databases/$(database)/documents/groupConfig/main) ||
+          get(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId)) ||
+        (memberId == request.auth.uid &&
+         isOwner() &&
+         existsAfter(/databases/$(database)/documents/groupConfig/main) &&
+         getAfter(/databases/$(database)/documents/groupConfig/main).data.ownerId != memberId)
+      );
     }
 
     match /alerts/{alertId} {

@@ -6,6 +6,7 @@ import { useLiveShared } from '../lib/useLive'
 import { maps } from '../lib/maps'
 import { t, distT, clockT } from '../i18n'
 import { useSilentMode } from '../hooks/useSilentMode'
+import { startLoopingSound } from '../lib/sirenAudio'
 import { sirenUrl } from '../teamStore'
 import DisasterIcon from './DisasterIcon'
 import {
@@ -34,7 +35,7 @@ export default function DisasterAlarm({ user, fallback }) {
   const [muted, setMuted] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [blocked, setBlocked] = useState(false)
-  const audioRef = useRef(null)
+  const playerRef = useRef(null)
   const vibratedRef = useRef(new Set())
 
   // الكوارث النشطة اللي مش من عندي — بلاغي أنا مش محتاج أفزّع نفسي بيه.
@@ -122,17 +123,13 @@ export default function DisasterAlarm({ user, fallback }) {
       return undefined
     }
     if (muted) return undefined
-    const el = new Audio(sirenUrl())
-    el.loop = true
-    el.volume = 0.8
-    audioRef.current = el
-    const p = el.play()
-    if (p && p.catch) {
-      p.catch(() => {
-        // المتصفح منع الصوت قبل أول لمسة في الصفحة — بنقولها صريح.
-        setBlocked(true)
-      })
-    }
+    const player = startLoopingSound(sirenUrl(), {
+      volume: 0.8,
+      kind: 'siren',
+      onBlocked: () => setBlocked(true),
+      onPlaying: () => setBlocked(false),
+    })
+    playerRef.current = player
     if (navigator.vibrate) {
       try {
         navigator.vibrate([500, 200, 500, 200, 800])
@@ -141,13 +138,8 @@ export default function DisasterAlarm({ user, fallback }) {
       }
     }
     return () => {
-      try {
-        el.pause()
-        el.currentTime = 0
-      } catch {
-        /* ignore */
-      }
-      audioRef.current = null
+      player.stop()
+      if (playerRef.current === player) playerRef.current = null
       if (navigator.vibrate) {
         try {
           navigator.vibrate(0)
@@ -171,11 +163,20 @@ export default function DisasterAlarm({ user, fallback }) {
   function playNow() {
     setMuted(false)
     setBlocked(false)
-    setAttempt((n) => n + 1)
+    if (playerRef.current) {
+      playerRef.current.retry()
+    } else {
+      setAttempt((n) => n + 1)
+    }
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[85] siren-flash flex flex-col items-center justify-between px-5 py-10 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)]">
+    <div
+      onClick={() => {
+        if (blocked && !muted) playNow()
+      }}
+      className="fixed inset-0 z-[115] siren-flash flex flex-col items-center justify-between px-5 py-10 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)]"
+    >
       <div className="w-full flex items-center justify-between">
         <button
           onClick={() => setMuted((m) => !m)}

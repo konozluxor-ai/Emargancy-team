@@ -208,7 +208,10 @@ export function clockOf(iso) {
 // رقم الهاتف/الواتساب بيتخزن زي ما هو، وبنتعامل معاه بأرقام دولية بس
 // (بدون + أو مسافات) عشان wa.me يفتح المحادثة صح.
 export function digitsOnly(v) {
-  return String(v || '').replace(/[^\d]/g, '')
+  return String(v || '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[^\d]/g, '')
 }
 
 export function waDigits(v) {

@@ -27,10 +27,14 @@ import {
   Zap,
   Timer,
   HeartPulse,
+  KeyRound,
+  UserPlus,
+  Inbox,
 } from 'lucide-react'
 import { push } from '../lib/push'
 import { maps } from '../lib/maps'
 import { db } from '../lib/db'
+import { social } from '../lib/social'
 import { outbox } from '../lib/outbox'
 import { useLiveShared } from '../lib/useLive'
 import { triggerPsychSupport } from '../lib/psychModal'
@@ -51,12 +55,19 @@ import {
   RESPONSE_STATES,
   mapAlertResponse,
   fmtDuration,
+  clearJoinRequest,
+  timeAgo,
 } from '../teamStore'
 import { isAreaScope, wave2Done, waveCountdownMs, startSecondWave } from '../areas'
 
 export default function AlertsPage({ user, members = [], myName, isManager, keepAwake }) {
   const navigate = useNavigate()
   const { data: alerts, loading } = useLiveShared('alerts', { limit: 40, order: '-createdAt' })
+  const { data: pendingRequests } = useLiveShared('joinRequests', {
+    filters: { status: 'pending' },
+    limit: 20,
+    enabled: !!isManager,
+  })
 
   const list = alerts || []
   const team = useMemo(() => activeMembers(members), [members])
@@ -84,6 +95,62 @@ export default function AlertsPage({ user, members = [], myName, isManager, keep
   const [waveBusy, setWaveBusy] = useState(null)
   const [clearBusy, setClearBusy] = useState(false)
   const [agoTick, setAgoTick] = useState(0)
+  const [missingJoinCode, setMissingJoinCode] = useState(false)
+  const [approveBusy, setApproveBusy] = useState('')
+
+  const visibleRequests = useMemo(
+    () => (pendingRequests || []).filter((r) => r && r.userId && r.status === 'pending'),
+    [pendingRequests],
+  )
+
+  async function approvePendingRequest(r) {
+    const uid = r.userId || r.id
+    if (!uid || approveBusy) return
+    setApproveBusy(uid)
+    setErr('')
+    try {
+      await social.inviteToGroup(GROUP, uid)
+      await clearJoinRequest(uid).catch(() => {})
+      await db
+        .upsertShared(
+          'members',
+          {
+            name: r.name || 'عضو',
+            email: r.email || '',
+            birthdate: r.birthdate || '',
+            phone: r.phone || '',
+            whatsapp: r.whatsapp || r.phone || '',
+            address: r.address || '',
+            removed: false,
+            updatedAt: new Date().toISOString(),
+          },
+          uid,
+          { groupId: GROUP, visibleTo: 'group' },
+        )
+        .catch(() => {})
+      setToast(`تمت إضافة ${r.name || 'العضو'} إلى الفريق`)
+    } catch {
+      setErr('تعذر إضافة العضو — تأكد إنك مسؤول أو مساعد الفريق')
+    } finally {
+      setApproveBusy('')
+    }
+  }
+
+  useEffect(() => {
+    if (!isManager) {
+      setMissingJoinCode(false)
+      return undefined
+    }
+    let alive = true
+    db.readSecret('config', 'team', 'code')
+      .then((v) => {
+        if (alive) setMissingJoinCode(!v)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [isManager])
 
   useEffect(() => {
     let alive = true
@@ -169,17 +236,13 @@ export default function AlertsPage({ user, members = [], myName, isManager, keep
     }
   }
 
-  // One push call for a whole group instead of one per member (managers can do
-  // that; a regular member falls back to individual sends).
   async function notifyTeam(title, bodyText) {
     const payload = { title, body: bodyText, url: '#/alerts', sound: 'siren' }
-    if (isManager) {
-      try {
-        await push.sendToGroup(GROUP, payload)
-        return
-      } catch {
-        /* fall through to per-member sends */
-      }
+    try {
+      const ok = await push.sendToGroup(GROUP, payload)
+      if (ok) return
+    } catch {
+      /* fall through to per-member sends */
     }
     const targets = team.filter((m) => m.id !== user?.id).map((m) => m.id)
     await Promise.allSettled(targets.map((id) => push.send(id, payload)))
@@ -381,6 +444,71 @@ export default function AlertsPage({ user, members = [], myName, isManager, keep
             </span>
           )}
         </header>
+
+        {isManager && visibleRequests.length > 0 && (
+          <div className="mt-4 rounded-2xl bg-amber-400/10 border border-amber-300/35 px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+                <Inbox className="w-4 h-4" /> طلبات انضمام جديدة ({visibleRequests.length})
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('/team')}
+                className="text-[11px] font-semibold text-amber-200 underline underline-offset-4 cursor-pointer"
+              >
+                صفحة الفريق
+              </button>
+            </div>
+            <div className="mt-2.5 flex flex-col gap-2">
+              {visibleRequests.map((r) => {
+                const uid = r.userId || r.id
+                return (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-black/35 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white truncate">{r.name || 'عضو جديد'}</p>
+                      <p className="text-[10px] text-zinc-400 truncate">
+                        {r.email || r.phone || 'مستخدم جديد'} · {timeAgo(r.at) || 'الآن'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => approvePendingRequest(r)}
+                      disabled={approveBusy === uid}
+                      className="shrink-0 h-8 px-3 rounded-lg bg-amber-400 text-black text-[11px] font-bold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                    >
+                      {approveBusy === uid ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
+                      إضافة
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {isManager && missingJoinCode && (
+          <div className="mt-4 rounded-2xl bg-secondary/10 border border-secondary/35 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <KeyRound className="w-4 h-4 text-secondary mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white">لم يتم إضافة كود انضمام للفريق بعد</p>
+                <p className="text-[11px] text-zinc-300 mt-0.5 leading-relaxed">
+                  أضف كودًا الآن لتتمكن من إرساله للناس للدخول إلى الفريق.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/team')}
+              className="shrink-0 h-9 px-3.5 rounded-xl bg-secondary text-zinc-900 text-[11px] font-bold cursor-pointer"
+            >
+              إضافة كود
+            </button>
+          </div>
+        )}
 
         {/* The whole point of the app is the alert reaching a phone — so say so
             when this device is not registered. */}

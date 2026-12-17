@@ -5,6 +5,7 @@ import { PhoneCall, PhoneOff, Radio } from 'lucide-react'
 import { useLiveShared } from '../lib/useLive'
 import { t } from '../i18n'
 import { useSilentMode } from '../hooks/useSilentMode'
+import { startLoopingSound } from '../lib/sirenAudio'
 import { RING_URL, RING_TIMEOUT_MS, ageMs, setCallStatus } from '../teamStore'
 
 // Incoming one-to-one call: rings the chosen member on their device.
@@ -23,7 +24,7 @@ export default function CallOverlay({ user }) {
       c.status === 'ringing' &&
       c.byId !== user?.id &&
       !handled.includes(c.id) &&
-      ageMs(c.createdAt) < RING_TIMEOUT_MS,
+      (!c.createdAt || ageMs(c.createdAt) < RING_TIMEOUT_MS),
   )
 
   const callId = incoming?.id || null
@@ -36,6 +37,7 @@ export default function CallOverlay({ user }) {
       (c) =>
         c.toId === user?.id &&
         c.status === 'ringing' &&
+        c.createdAt &&
         ageMs(c.createdAt) >= RING_TIMEOUT_MS,
     )
     if (!stale) return
@@ -59,11 +61,10 @@ export default function CallOverlay({ user }) {
       }
       return undefined
     }
-    const el = new Audio(RING_URL)
-    el.loop = true
-    el.volume = 0.6
-    const p = el.play()
-    if (p && p.catch) p.catch(() => {})
+    const player = startLoopingSound(RING_URL, {
+      volume: 0.65,
+      kind: 'ring',
+    })
     if (navigator.vibrate) {
       try {
         navigator.vibrate([400, 200, 400, 200, 400])
@@ -72,12 +73,7 @@ export default function CallOverlay({ user }) {
       }
     }
     return () => {
-      try {
-        el.pause()
-        el.currentTime = 0
-      } catch {
-        /* ignore */
-      }
+      player.stop()
       if (navigator.vibrate) {
         try {
           navigator.vibrate(0)
@@ -117,7 +113,7 @@ export default function CallOverlay({ user }) {
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[90] bg-[#080b12] flex flex-col items-center justify-between px-5 py-10 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)]">
+    <div className="fixed inset-0 z-[110] bg-[#080b12] flex flex-col items-center justify-between px-5 py-10 pt-[calc(env(safe-area-inset-top)+2rem)] pb-[calc(env(safe-area-inset-bottom)+2rem)]">
       <div className="flex items-center gap-2 text-amber-300 text-[11px] font-semibold tracking-[0.2em] uppercase">
         <Radio className="w-3.5 h-3.5 blink-dot" /> {t('اتصال مباشر')}
       </div>

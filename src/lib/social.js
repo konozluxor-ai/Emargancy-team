@@ -9,6 +9,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore'
 import { auth, OWNER_EMAIL } from './auth'
 import { db as appDb, GROUP_KEY, normalizeDoc, safeId } from './db'
@@ -18,15 +19,33 @@ export const social = {
   async getMyRole() {
     const u = auth.getCurrentUser()
     if (!u) return null
-    if (auth.isAppOwner()) return 'owner'
+    let memberSnap = null
     try {
-      const snap = await getDoc(doc(firestore, 'groupMembers', u.id))
-      if (!snap.exists()) return null
-      return snap.data()?.role || 'member'
+      memberSnap = await getDoc(doc(firestore, 'groupMembers', u.id))
     } catch (err) {
       if (err?.code === 'permission-denied') return null
       throw err
     }
+    const memberRole = memberSnap.exists() ? memberSnap.data()?.role || 'member' : null
+
+    try {
+      const cfgSnap = await getDoc(doc(firestore, 'groupConfig', 'main'))
+      if (cfgSnap.exists()) {
+        if (cfgSnap.data()?.ownerId === u.id) return 'owner'
+        return memberRole === 'owner' ? 'member' : memberRole
+      }
+      if (auth.isAppOwner()) return 'owner'
+      return memberRole
+    } catch (err) {
+      if (err?.code === 'permission-denied') {
+        return memberRole === 'owner' ? 'member' : memberRole
+      }
+      throw err
+    }
+  },
+
+  async isOwner() {
+    return (await this.getMyRole()) === 'owner'
   },
 
   async canAdmin() {
@@ -34,14 +53,23 @@ export const social = {
     return role === 'owner' || role === 'admin'
   },
 
-  async claimGroupOwnership() {
+  async bootstrapOwnerIfUnclaimed() {
     const u = auth.getCurrentUser()
     if (!u || !auth.isAppOwner()) return false
-    const ref = doc(firestore, 'groupConfig', 'main')
+    const cfgRef = doc(firestore, 'groupConfig', 'main')
+    let cfgSnap = null
     try {
-      const snap = await getDoc(ref)
-      if (!snap.exists()) {
-        await setDoc(ref, {
+      cfgSnap = await getDoc(cfgRef)
+    } catch (err) {
+      if (err?.code === 'permission-denied') return false
+      throw err
+    }
+    if (cfgSnap.exists() && cfgSnap.data()?.ownerId !== u.id) {
+      return false
+    }
+    try {
+      if (!cfgSnap.exists()) {
+        await setDoc(cfgRef, {
           ownerId: u.id,
           ownerEmail: u.email || OWNER_EMAIL,
           closed: true,
@@ -50,8 +78,47 @@ export const social = {
           updatedAt: serverTimestamp(),
         })
       }
+      const gmRef = doc(firestore, 'groupMembers', u.id)
+      const gmSnap = await getDoc(gmRef)
+      if (!gmSnap.exists()) {
+        await setDoc(gmRef, {
+          userId: u.id,
+          groupId: GROUP_KEY,
+          role: 'owner',
+          displayName: (u.displayName || '').slice(0, 100),
+          photoUrl: (u.photoURL || '').slice(0, 300000),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      }
       return true
     } catch (err) {
+      if (err?.code === 'permission-denied') return false
+      handleFirestoreError(err, OperationType.WRITE, 'groupConfig/main')
+      return false
+    }
+  },
+
+  async claimGroupOwnership() {
+    const u = auth.getCurrentUser()
+    if (!u || !auth.isAppOwner()) return false
+    const ref = doc(firestore, 'groupConfig', 'main')
+    try {
+      const snap = await getDoc(ref)
+      if (snap.exists()) {
+        return snap.data()?.ownerId === u.id
+      }
+      await setDoc(ref, {
+        ownerId: u.id,
+        ownerEmail: u.email || OWNER_EMAIL,
+        closed: true,
+        name: 'فريق الطوارئ',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+      return true
+    } catch (err) {
+      if (err?.code === 'permission-denied') return false
       handleFirestoreError(err, OperationType.WRITE, 'groupConfig/main')
     }
   },
@@ -59,7 +126,14 @@ export const social = {
   async joinGroup() {
     const u = auth.getCurrentUser()
     if (!u) return false
-    const role = auth.isAppOwner() ? 'owner' : 'member'
+    let isOwnerAccount = false
+    try {
+      const cfgSnap = await getDoc(doc(firestore, 'groupConfig', 'main'))
+      isOwnerAccount = cfgSnap.exists() ? cfgSnap.data()?.ownerId === u.id : auth.isAppOwner()
+    } catch {
+      isOwnerAccount = false
+    }
+    const role = isOwnerAccount ? 'owner' : 'member'
     const ref = doc(firestore, 'groupMembers', u.id)
     try {
       const snap = await getDoc(ref)
@@ -193,6 +267,122 @@ export const social = {
       return true
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `groupMembers/${uid}`)
+    }
+  },
+
+  async transferOwnershipAndStepDown(_group, { newOwnerId, assistantId, removeSelf = false } = {}) {
+    const me = auth.getCurrentUser()
+    if (!me?.id) throw new Error('missing current user')
+    const nextOwnerUid = safeId(newOwnerId)
+    const nextAdminUid = safeId(assistantId)
+    if (!nextOwnerUid || !nextAdminUid) {
+      throw new Error('must select replacement owner and assistant')
+    }
+    if (nextOwnerUid === me.id || nextAdminUid === me.id) {
+      throw new Error('cannot appoint self as replacement')
+    }
+    if (nextOwnerUid === nextAdminUid) {
+      throw new Error('replacement owner and assistant must be different members')
+    }
+
+    const myRole = await this.getMyRole()
+    if (myRole !== 'owner') {
+      throw new Error('only current owner can transfer ownership')
+    }
+
+    const cfgRef = doc(firestore, 'groupConfig', 'main')
+    const [cfgSnap, nextOwnerGmSnap, nextAdminGmSnap, myGmSnap, nextOwnerContactSnap, roster] =
+      await Promise.all([
+        getDoc(cfgRef),
+        getDoc(doc(firestore, 'groupMembers', nextOwnerUid)),
+        getDoc(doc(firestore, 'groupMembers', nextAdminUid)),
+        getDoc(doc(firestore, 'groupMembers', me.id)),
+        getDoc(doc(firestore, 'memberContacts', nextOwnerUid)).catch(() => null),
+        this.getGroupMembers(),
+      ])
+
+    if (!nextOwnerGmSnap.exists() || !nextAdminGmSnap.exists()) {
+      throw new Error('selected members must already be in team')
+    }
+
+    const prevOwnerEmail = cfgSnap.exists() ? cfgSnap.data()?.ownerEmail : me.email || OWNER_EMAIL
+    const nextOwnerEmail = String(
+      nextOwnerContactSnap?.data()?.email || prevOwnerEmail || 'owner@team.app',
+    ).slice(0, 200)
+
+    let selfDocs = []
+    if (removeSelf) {
+      selfDocs = await Promise.all([
+        getDoc(doc(firestore, 'members', me.id)).catch(() => null),
+        getDoc(doc(firestore, 'memberContacts', me.id)).catch(() => null),
+        getDoc(doc(firestore, 'presence', me.id)).catch(() => null),
+        getDoc(doc(firestore, 'wireless', me.id)).catch(() => null),
+        getDoc(doc(firestore, 'wirelessCustom', me.id)).catch(() => null),
+      ])
+    }
+
+    const batch = writeBatch(firestore)
+
+    if (cfgSnap.exists()) {
+      batch.update(cfgRef, {
+        ownerId: nextOwnerUid,
+        ownerEmail: nextOwnerEmail,
+        updatedAt: serverTimestamp(),
+      })
+    } else {
+      batch.set(cfgRef, {
+        ownerId: nextOwnerUid,
+        ownerEmail: nextOwnerEmail,
+        closed: true,
+        name: 'فريق الطوارئ',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    }
+
+    batch.update(doc(firestore, 'groupMembers', nextOwnerUid), {
+      role: 'owner',
+      updatedAt: serverTimestamp(),
+    })
+
+    for (const r of roster || []) {
+      const rid = r.userId || r.id
+      if (r.role === 'admin' && rid && rid !== nextAdminUid && rid !== nextOwnerUid && rid !== me.id) {
+        batch.update(doc(firestore, 'groupMembers', rid), {
+          role: 'member',
+          updatedAt: serverTimestamp(),
+        })
+      }
+    }
+
+    batch.update(doc(firestore, 'groupMembers', nextAdminUid), {
+      role: 'admin',
+      updatedAt: serverTimestamp(),
+    })
+
+    if (removeSelf) {
+      if (myGmSnap.exists()) {
+        batch.delete(doc(firestore, 'groupMembers', me.id))
+      }
+      const cols = ['members', 'memberContacts', 'presence', 'wireless', 'wirelessCustom']
+      selfDocs.forEach((snap, idx) => {
+        if (snap?.exists()) {
+          batch.delete(doc(firestore, cols[idx], me.id))
+        }
+      })
+    } else if (myGmSnap.exists()) {
+      batch.update(doc(firestore, 'groupMembers', me.id), {
+        role: 'member',
+        updatedAt: serverTimestamp(),
+      })
+    }
+
+    try {
+      await batch.commit()
+      return true
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'groupConfig/main')
+      return false
     }
   },
 

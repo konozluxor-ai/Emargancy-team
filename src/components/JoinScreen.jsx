@@ -10,12 +10,37 @@ import {
   CheckCircle2,
   UserRound,
 } from 'lucide-react'
+import { doc, onSnapshot } from 'firebase/firestore'
 import { auth } from '../lib/auth'
+import { firestore } from '../lib/firebase'
 import { social } from '../lib/social'
-import { db } from '../lib/db'
+import { db, normalizeJoinCode } from '../lib/db'
 import { GROUP, displayNameOf, digitsOnly, waDigits, requestToJoin } from '../teamStore'
 import { t } from '../i18n'
 import ProfileFields from './ProfileFields'
+
+function parseJoinError(error) {
+  if (error?.code === 'SECRET_ATTEMPTS') {
+    return t('محاولات كتير — جرّب تاني بعد دقيقة')
+  }
+  const raw = error instanceof Error ? error.message : String(error || '')
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed?.authInfo && parsed.authInfo.emailVerified === false) {
+      return 'حساب جوجل غير موثّق بالبريد الإلكتروني — سجّل الدخول بحساب موثّق.'
+    }
+    const inner = String(parsed?.error || '').toLowerCase()
+    if (inner.includes('offline') || inner.includes('unavailable')) {
+      return 'مفيش اتصال بالإنترنت — تأكد من الشبكة وجرّب تاني.'
+    }
+    if (inner.includes('permission') || inner.includes('insufficient')) {
+      return 'تعذر التحقق من الكود — تأكد من تسجيل الدخول بحساب جوجل موثّق.'
+    }
+  } catch {
+    /* ignore */
+  }
+  return t('تعذر إرسال طلب الانضمام، جرّب تاني')
+}
 
 const POLL_MS = 4000
 const POLL_FOR_MS = 3 * 60 * 1000
@@ -100,12 +125,20 @@ export default function JoinScreen({ user, onJoined, checking }) {
     }
   }
 
-  // After the request is filed: watch for the manager's approval. This is a
-  // short, bounded wait — not a live data poll.
+  // After the request is filed: watch live + poll for manager approval.
   useEffect(() => {
-    if (!waiting || !user) return undefined
+    if (!waiting || !user?.id) return undefined
     let alive = true
     let timer = null
+
+    const unsub = onSnapshot(
+      doc(firestore, 'groupMembers', user.id),
+      (snap) => {
+        if (alive && snap.exists()) onJoined()
+      },
+      () => {},
+    )
+
     const tick = async () => {
       const role = await social.getMyRole(GROUP).catch(() => null)
       if (!alive) return
@@ -123,22 +156,29 @@ export default function JoinScreen({ user, onJoined, checking }) {
     timer = setTimeout(tick, POLL_MS)
     return () => {
       alive = false
+      unsub()
       if (timer) clearTimeout(timer)
     }
-  }, [waiting, user, waitUntil, onJoined])
+  }, [waiting, user?.id, waitUntil, onJoined])
 
   function validateProfile() {
     if (!String(profile.name || '').trim()) return t('اكتب اسمك في الفريق')
-    if (digitsOnly(profile.phone).length < 8) return t('رقم الهاتف لازم يكون 8 أرقام على الأقل')
-    if (waDigits(profile.whatsapp || profile.phone).length < 8)
+    if (String(profile.phone || '').trim() && digitsOnly(profile.phone).length < 8) {
+      return t('رقم الهاتف لازم يكون 8 أرقام على الأقل')
+    }
+    if (String(profile.whatsapp || '').trim() && waDigits(profile.whatsapp).length < 8) {
       return t('رقم الواتساب لازم يكون 8 أرقام على الأقل')
+    }
     return ''
   }
 
   async function submit(e) {
     e.preventDefault()
-    const typed = code.trim()
-    if (!typed) return
+    const typed = normalizeJoinCode(code)
+    if (!typed) {
+      setErr('اكتب كود الانضمام')
+      return
+    }
     const bad = validateProfile()
     if (bad) {
       setErr(bad)
@@ -147,28 +187,27 @@ export default function JoinScreen({ user, onJoined, checking }) {
     setBusy(true)
     setErr('')
     try {
+      const roleNow = await social.getMyRole(GROUP).catch(() => null)
+      if (roleNow) {
+        onJoined()
+        return
+      }
       const row = await db.checkSecret('config', 'team', 'code', typed)
       if (!row) {
         setErr(t('الكود غير صحيح. راجع قائد الفريق.'))
         return
       }
-      const role = await social.getMyRole(GROUP).catch(() => null)
-      if (role) {
-        onJoined()
-        return
-      }
       await requestToJoin(user, {
         name: profile.name.trim() || displayNameOf(user),
         birthdate: profile.birthdate,
-        phone: profile.phone.trim(),
-        whatsapp: (profile.whatsapp || profile.phone).trim(),
-        address: profile.address.trim(),
+        phone: String(profile.phone || '').trim(),
+        whatsapp: String(profile.whatsapp || profile.phone || '').trim(),
+        address: String(profile.address || '').trim(),
       })
       setWaiting(true)
       setWaitUntil(Date.now() + POLL_FOR_MS)
     } catch (e2) {
-      if (e2?.code === 'SECRET_ATTEMPTS') setErr(t('محاولات كتير — جرّب تاني بعد دقيقة'))
-      else setErr(t('تعذر إرسال طلب الانضمام، جرّب تاني'))
+      setErr(parseJoinError(e2))
     } finally {
       setBusy(false)
     }
@@ -246,8 +285,15 @@ export default function JoinScreen({ user, onJoined, checking }) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setWaiting(false)}
+                  className="mt-2 w-full h-9 rounded-xl text-[11px] text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
+                >
+                  تعديل البيانات أو إعادة إدخال الكود
+                </button>
+                <button
+                  type="button"
                   onClick={switchAccount}
-                  className="mt-2 w-full h-9 rounded-xl text-[11px] text-zinc-400 hover:text-zinc-200 transition"
+                  className="mt-1 w-full h-9 rounded-xl text-[11px] text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
                 >
                   {t('تبديل الحساب')} ({user.email})
                 </button>
@@ -274,7 +320,10 @@ export default function JoinScreen({ user, onJoined, checking }) {
                 <div className="mt-4">
                   <ProfileFields
                     value={profile}
-                    onChange={setProfile}
+                    onChange={(next) => {
+                      setProfile(next)
+                      if (err) setErr('')
+                    }}
                     email={user.email}
                     showName
                   />
@@ -290,7 +339,10 @@ export default function JoinScreen({ user, onJoined, checking }) {
                   </p>
                   <input
                     value={code}
-                    onChange={(e) => setCode(e.target.value)}
+                    onChange={(e) => {
+                      setCode(e.target.value)
+                      if (err) setErr('')
+                    }}
                     placeholder="••••••"
                     autoComplete="off"
                     dir="ltr"
@@ -302,8 +354,8 @@ export default function JoinScreen({ user, onJoined, checking }) {
 
                 <button
                   type="submit"
-                  disabled={busy || !code.trim()}
-                  className="mt-4 w-full h-12 rounded-2xl bg-primary text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-40 active:scale-[0.99] transition"
+                  disabled={busy || !normalizeJoinCode(code)}
+                  className="mt-4 w-full h-12 rounded-2xl bg-primary text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-40 active:scale-[0.99] transition cursor-pointer"
                 >
                   {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <ArrowLeft className="w-5 h-5" />}
                   {t('دخول الفريق')}
